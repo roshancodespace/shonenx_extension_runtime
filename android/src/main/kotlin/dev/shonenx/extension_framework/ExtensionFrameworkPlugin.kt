@@ -59,8 +59,13 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
                             events?.endOfStream()
                         }
                     } catch (t: Throwable) {
+                        val root = unwrapException(t)
                         withContext(Dispatchers.Main) {
-                            events?.error("RUNTIME_STREAM_ERROR", t.message, null)
+                            events?.error(
+                                "RUNTIME_STREAM_ERROR",
+                                root.message ?: root.javaClass.simpleName,
+                                null,
+                            )
                         }
                     }
                 }
@@ -85,8 +90,13 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
                         val loaded = loadHost(path, settings)
                         withContext(Dispatchers.Main) { result.success(loaded) }
                     } catch (t: Throwable) {
+                        val root = unwrapException(t)
                         withContext(Dispatchers.Main) {
-                            result.error("HOST_LOAD_FAILED", t.message, null)
+                            result.error(
+                                "HOST_LOAD_FAILED",
+                                root.message ?: root.javaClass.simpleName,
+                                null,
+                            )
                         }
                     }
                 }
@@ -112,8 +122,13 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
                         val res = invokeBridgeMethod(method, args)
                         withContext(Dispatchers.Main) { result.success(res) }
                     } catch (t: Throwable) {
+                        val root = unwrapException(t)
                         withContext(Dispatchers.Main) {
-                            result.error("RUNTIME_INVOKE_ERROR", t.message, null)
+                            result.error(
+                                "RUNTIME_INVOKE_ERROR",
+                                root.message ?: root.javaClass.simpleName,
+                                null,
+                            )
                         }
                     }
                 }
@@ -150,16 +165,126 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
         val bridge = runtimeBridge ?: throw IllegalStateException("Runtime host not loaded")
         val clazz = bridgeClass ?: throw IllegalStateException("Runtime host class missing")
         val mapMethod = clazz.methods.firstOrNull {
-            it.name == methodName && it.parameterCount == 1
+            it.name == methodName && it.parameterCount == 1 &&
+                Map::class.java.isAssignableFrom(it.parameterTypes[0])
         }
         if (mapMethod != null) {
             return mapMethod.invoke(bridge, args)
         }
-        val dispatchMethod = clazz.methods.firstOrNull {
-            it.name == "dispatch" && it.parameterCount == 3
-        } ?: throw NoSuchMethodException("RuntimeBridge.$methodName(Map) not found")
+
         val ctx = activity ?: appContext ?: throw IllegalStateException("Android Context missing")
-        return dispatchMethod.invoke(bridge, ctx, methodName, args)
+
+        fun str(key: String, default: String = ""): String = args[key]?.toString() ?: default
+        fun bool(key: String, default: Boolean = false): Boolean = (args[key] as? Boolean) ?: default
+        fun int(key: String, default: Int = 0): Int = (args[key] as? Number)?.toInt() ?: default
+        @Suppress("UNCHECKED_CAST")
+        fun mapArg(key: String): Map<String, Any?> =
+            (args[key] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: emptyMap()
+
+        fun call(name: String, vararg params: Any?): Any? {
+            val method = clazz.methods.firstOrNull {
+                it.name == name && it.parameterCount == params.size
+            } ?: throw NoSuchMethodException("RuntimeBridge.$name(${params.size} args) not found")
+            return method.invoke(bridge, *params)
+        }
+
+        return when (methodName) {
+            "loadExtensions" -> {
+                val path = (args["folderPath"] ?: args["path"])?.toString()?.takeIf { it.isNotBlank() }
+                val engine = str("engine").lowercase()
+                val combined = mutableListOf<Map<String, Any?>>()
+                if (engine != "mihon") {
+                    @Suppress("UNCHECKED_CAST")
+                    val anime = call("getInstalledAnimeExtensions", ctx, path) as? List<Map<String, Any?>> ?: emptyList()
+                    anime.forEach { combined.add(it + ("type" to "anime")) }
+                }
+                @Suppress("UNCHECKED_CAST")
+                val manga = call("getInstalledMangaExtensions", ctx, path) as? List<Map<String, Any?>> ?: emptyList()
+                manga.forEach { combined.add(it + ("type" to "manga")) }
+                combined
+            }
+            "getPopular" -> call("aniyomiGetPopular", ctx, str("sourceId"), bool("isAnime", true), int("page", 1), args)
+            "getLatestUpdates" -> call("aniyomiGetLatestUpdates", ctx, str("sourceId"), bool("isAnime", true), int("page", 1), args)
+            "search" -> call(
+                "aniyomiSearch",
+                ctx,
+                str("sourceId"),
+                bool("isAnime", true),
+                str("query"),
+                int("page", 1),
+                args["filters"] as? List<*>,
+                args,
+            )
+            "getDetail" -> call("aniyomiGetDetail", ctx, str("sourceId"), bool("isAnime", true), mapArg("media"), args)
+            "getVideoList", "aniyomiGetVideoListStream" ->
+                call("aniyomiGetVideoList", ctx, str("sourceId"), bool("isAnime", true), mapArg("episode"), args)
+            "getPageList" ->
+                call("aniyomiGetPageList", ctx, str("sourceId"), bool("isAnime", true), mapArg("episode"), args)
+            "getFilterList" -> call("aniyomiGetFilterList", ctx, str("sourceId"), bool("isAnime", true))
+            "getPreference" -> call("aniyomiGetPreference", ctx, str("sourceId"), bool("isAnime", true))
+            "setPreference" -> call(
+                "aniyomiSavePreference",
+                ctx,
+                str("sourceId"),
+                str("key"),
+                args["action"]?.toString(),
+                args["value"],
+            )
+            "getImageBytes" -> call("aniyomiGetImageBytes", ctx, str("sourceId"), bool("isAnime", true), str("url"))
+            "kotatsuLoadExtensions" -> {
+                val path = (args["folderPath"] ?: args["path"])?.toString()
+                call("kotatsuLoadExtensions", ctx, path)
+            }
+            "kotatsuGetPopular" -> call("kotatsuGetPopular", ctx, str("sourceId"), int("page", 1))
+            "kotatsuGetLatestUpdates" -> call("kotatsuGetLatestUpdates", ctx, str("sourceId"), int("page", 1))
+            "kotatsuSearch" -> call("kotatsuSearch", ctx, str("sourceId"), str("query"), int("page", 1))
+            "kotatsuGetDetail" -> call("kotatsuGetDetail", ctx, str("sourceId"), str("url"), str("title"), str("cover"))
+            "kotatsuGetPageList" -> call("kotatsuGetPageList", ctx, str("sourceId"), str("url"), str("name"))
+            "csLoadPlugin" -> call("csLoadPlugin", ctx, str("path"))
+            "csGetInstalledPlugins" -> {
+                val folderPath = str("folderPath")
+                if (folderPath.isNotBlank()) {
+                    val dir = File(folderPath)
+                    if (dir.isDirectory) {
+                        dir.listFiles { f ->
+                            f.isFile && (f.extension.equals("cs3", ignoreCase = true) || f.extension.equals("jar", ignoreCase = true))
+                        }?.forEach { file ->
+                            runCatching { call("csLoadPlugin", ctx, file.absolutePath) }
+                        }
+                    }
+                }
+                call("csGetRegisteredProviders")
+            }
+            "csUnloadPlugin" -> call("csUnloadPlugin", str("apiName"))
+            "csGetPopular", "csGetLatestUpdates" -> mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+            "csSearch" -> call("csSearch", ctx, str("query"), args["apiName"]?.toString(), int("page", 1), args)
+            "csGetDetail" -> call("csGetDetail", ctx, str("apiName"), str("url"), args)
+            "csGetVideoList", "csGetVideoListStream" -> call("csGetVideoList", ctx, str("apiName"), str("url"), args)
+            "csSetBaseUrl", "setCookies", "setUserAgent", "clearCookies", "setDns" -> {
+                val dispatchMethod = clazz.methods.firstOrNull {
+                    it.name == "dispatch" && it.parameterCount == 3
+                }
+                if (dispatchMethod != null) {
+                    runCatching { dispatchMethod.invoke(bridge, ctx, methodName, args) }.getOrDefault(true)
+                } else {
+                    true
+                }
+            }
+            else -> {
+                val dispatchMethod = clazz.methods.firstOrNull {
+                    it.name == "dispatch" && it.parameterCount == 3
+                } ?: throw NoSuchMethodException("RuntimeBridge.$methodName(Map) not found")
+                dispatchMethod.invoke(bridge, ctx, methodName, args)
+            }
+        }
+    }
+
+    private fun unwrapException(t: Throwable): Throwable {
+        var cur: Throwable = t
+        while (cur is java.lang.reflect.InvocationTargetException && cur.cause != null) {
+            cur = cur.cause!!
+        }
+        return cur
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
