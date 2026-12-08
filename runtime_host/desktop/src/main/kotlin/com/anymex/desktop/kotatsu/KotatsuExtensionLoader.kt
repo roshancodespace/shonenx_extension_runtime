@@ -80,6 +80,9 @@ class KotatsuPluginClassLoader(
             super.loadClass(name, resolve)
         }
     }
+
+    fun defineBridgeClass(name: String, bytes: ByteArray): Class<*> =
+        defineClass(name, bytes, 0, bytes.size)
 }
 
 object KotatsuExtensionLoader {
@@ -89,6 +92,158 @@ object KotatsuExtensionLoader {
     private val scanMutex = kotlinx.coroutines.sync.Mutex()
     private var initialized = false
     private val sourceIdToClassName = ConcurrentHashMap<String, String>()
+
+    private val contentLoaderContexts = ConcurrentHashMap<ClassLoader, Any>()
+
+    @JvmStatic
+    fun kototoroHttpClient(): OkHttpClient = DesktopMangaLoaderContext.httpClient
+
+    @JvmStatic
+    fun kototoroCookieJar(): CookieJar = DesktopMangaLoaderContext.cookieJar
+
+    @JvmStatic
+    fun kototoroUserAgent(): String = DesktopMangaLoaderContext.getDefaultUserAgent()
+
+    @JvmStatic
+    fun kototoroConfig(source: Any?): Any? {
+        val loader = source?.javaClass?.classLoader ?: return null
+        val configIface = loader.loadClass("org.skepsun.kototoro.parsers.config.ContentSourceConfig")
+        return java.lang.reflect.Proxy.newProxyInstance(loader, arrayOf(configIface)) { _, method, args ->
+            if (method.name == "get" && args != null && args.isNotEmpty()) {
+                val key = args[0]
+                try {
+                    key?.javaClass?.getMethod("getDefaultValue")?.invoke(key)
+                } catch (_: Throwable) {
+                    null
+                }
+            } else {
+                null
+            }
+        }
+    }
+
+    private fun getOrCreateContentLoaderContext(classLoader: KotatsuPluginClassLoader): Any {
+        return contentLoaderContexts.getOrPut(classLoader) {
+            val bridgeName = "org.skepsun.kototoro.parsers.BridgeContentLoaderContext"
+            val bridgeInternal = "org/skepsun/kototoro/parsers/BridgeContentLoaderContext"
+            val superInternal = "org/skepsun/kototoro/parsers/ContentLoaderContext"
+            val loaderInternal = "com/anymex/desktop/kotatsu/KotatsuExtensionLoader"
+
+            val cw = org.objectweb.asm.ClassWriter(
+                org.objectweb.asm.ClassWriter.COMPUTE_FRAMES or org.objectweb.asm.ClassWriter.COMPUTE_MAXS
+            )
+            cw.visit(org.objectweb.asm.Opcodes.V11, org.objectweb.asm.Opcodes.ACC_PUBLIC, bridgeInternal, null, superInternal, null)
+
+            // <init>()
+            cw.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, "<init>", "()V", null, null).apply {
+                visitCode()
+                visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 0)
+                visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESPECIAL, superInternal, "<init>", "()V", false)
+                visitInsn(org.objectweb.asm.Opcodes.RETURN)
+                visitMaxs(1, 1)
+                visitEnd()
+            }
+
+            fun delegateStatic(name: String, desc: String, targetName: String, targetDesc: String, argCount: Int) {
+                cw.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, name, desc, null, null).apply {
+                    visitCode()
+                    for (i in 1..argCount) {
+                        visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, i)
+                    }
+                    visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESTATIC, loaderInternal, targetName, targetDesc, false)
+                    val returnType = org.objectweb.asm.Type.getReturnType(desc)
+                    if (returnType.sort == org.objectweb.asm.Type.OBJECT && returnType.internalName != "java/lang/Object") {
+                        visitTypeInsn(org.objectweb.asm.Opcodes.CHECKCAST, returnType.internalName)
+                    }
+                    visitInsn(org.objectweb.asm.Opcodes.ARETURN)
+                    visitMaxs(argCount + 1, argCount + 1)
+                    visitEnd()
+                }
+            }
+
+            delegateStatic("getHttpClient", "()Lokhttp3/OkHttpClient;", "kototoroHttpClient", "()Lokhttp3/OkHttpClient;", 0)
+            delegateStatic("getCookieJar", "()Lokhttp3/CookieJar;", "kototoroCookieJar", "()Lokhttp3/CookieJar;", 0)
+            delegateStatic("getDefaultUserAgent", "()Ljava/lang/String;", "kototoroUserAgent", "()Ljava/lang/String;", 0)
+            delegateStatic(
+                "getConfig",
+                "(Lorg/skepsun/kototoro/parsers/model/ContentSource;)Lorg/skepsun/kototoro/parsers/config/ContentSourceConfig;",
+                "kototoroConfig",
+                "(Ljava/lang/Object;)Ljava/lang/Object;",
+                1
+            )
+
+            fun stubNull(name: String, desc: String) {
+                cw.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, name, desc, null, null).apply {
+                    visitCode()
+                    visitInsn(org.objectweb.asm.Opcodes.ACONST_NULL)
+                    visitInsn(org.objectweb.asm.Opcodes.ARETURN)
+                    visitMaxs(1, 4)
+                    visitEnd()
+                }
+            }
+
+            stubNull("createBitmap", "(II)Lorg/skepsun/kototoro/parsers/bitmap/Bitmap;")
+            stubNull("evaluateJs", "(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;")
+            stubNull("evaluateJs", "(Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;")
+            stubNull("newLinkResolver", "(Lokhttp3/HttpUrl;)Lorg/skepsun/kototoro/parsers/util/LinkResolver;")
+            stubNull("newParserInstance", "(Lorg/skepsun/kototoro/parsers/model/ContentSource;)Lorg/skepsun/kototoro/parsers/ContentParser;")
+
+            // redrawImageResponse(Response, Function1) -> return arg1
+            cw.visitMethod(
+                org.objectweb.asm.Opcodes.ACC_PUBLIC,
+                "redrawImageResponse",
+                "(Lokhttp3/Response;Lkotlin/jvm/functions/Function1;)Lokhttp3/Response;",
+                null,
+                null
+            ).apply {
+                visitCode()
+                visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 1)
+                visitInsn(org.objectweb.asm.Opcodes.ARETURN)
+                visitMaxs(1, 3)
+                visitEnd()
+            }
+
+            cw.visitEnd()
+            val bridgeClass = classLoader.defineBridgeClass(bridgeName, cw.toByteArray())
+            bridgeClass.getDeclaredConstructor().newInstance()
+        }
+    }
+
+    private fun instantiateParser(clazz: Class<*>, classLoader: URLClassLoader): MangaParser? {
+        if (clazz.isInterface || java.lang.reflect.Modifier.isAbstract(clazz.modifiers)) return null
+
+        val mangaParserClass = try {
+            classLoader.loadClass("org.koitharu.kotatsu.parsers.MangaParser")
+        } catch (_: ClassNotFoundException) {
+            null
+        }
+        if (mangaParserClass != null && mangaParserClass.isAssignableFrom(clazz)) {
+            val rawParser = try {
+                clazz.getDeclaredConstructor(MangaLoaderContext::class.java).newInstance(DesktopMangaLoaderContext)
+            } catch (_: Exception) {
+                clazz.getDeclaredConstructor().newInstance()
+            }
+            return KotatsuMangaParserWrapper(rawParser, classLoader)
+        }
+
+        val contentParserClass = try {
+            classLoader.loadClass("org.skepsun.kototoro.parsers.ContentParser")
+        } catch (_: ClassNotFoundException) {
+            null
+        }
+        if (contentParserClass != null && contentParserClass.isAssignableFrom(clazz) && classLoader is KotatsuPluginClassLoader) {
+            val ctxClass = classLoader.loadClass("org.skepsun.kototoro.parsers.ContentLoaderContext")
+            val ctx = getOrCreateContentLoaderContext(classLoader)
+            val rawParser = try {
+                clazz.getDeclaredConstructor(ctxClass).newInstance(ctx)
+            } catch (_: Exception) {
+                clazz.getDeclaredConstructor().newInstance()
+            }
+            return KotatsuMangaParserWrapper(rawParser, classLoader)
+        }
+
+        return null
+    }
 
     fun getOrLoadParser(sourceId: String): MangaParser? {
         val loaded = loadedParsers[sourceId]
@@ -102,19 +257,13 @@ object KotatsuExtensionLoader {
             for (classLoader in classLoaders.values) {
                 try {
                     val clazz = classLoader.loadClass(className)
-                    val mangaParserClass = classLoader.loadClass("org.koitharu.kotatsu.parsers.MangaParser")
-                    if (mangaParserClass.isAssignableFrom(clazz)) {
-                        val rawParser = try {
-                            clazz.getDeclaredConstructor(MangaLoaderContext::class.java).newInstance(DesktopMangaLoaderContext)
-                        } catch (e: Exception) {
-                            clazz.getDeclaredConstructor().newInstance()
-                        }
-                        val parserInstance = KotatsuMangaParserWrapper(rawParser, classLoader)
+                    val parserInstance = instantiateParser(clazz, classLoader)
+                    if (parserInstance != null) {
                         loadedParsers[sourceId] = parserInstance
                         System.err.println("[Kotatsu] Lazily loaded parser: ${parserInstance.source.title} ($sourceId)")
                         return parserInstance
                     }
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                 }
             }
         }
@@ -265,6 +414,32 @@ object KotatsuExtensionLoader {
         }
     }
 
+    private fun resolveScannableJar(jar: File): File {
+        var hasClass = false
+        var hasDex = false
+        ZipFile(jar).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val name = entries.nextElement().name
+                if (name.endsWith(".class")) {
+                    hasClass = true
+                    break
+                }
+                if (name.startsWith("classes") && name.endsWith(".dex")) {
+                    hasDex = true
+                }
+            }
+        }
+        if (hasClass || !hasDex) return jar
+
+        val jvmJar = File(jar.parentFile, "${jar.nameWithoutExtension}_jvm.jar")
+        if (!jvmJar.exists() || jar.lastModified() > jvmJar.lastModified() || jvmJar.length() == 0L) {
+            System.err.println("[Kotatsu] Converting DEX JAR ${jar.name} -> ${jvmJar.name}")
+            com.anymex.desktop.PackageTools.dex2jar(jar, jvmJar)
+        }
+        return jvmJar
+    }
+
     suspend fun loadExtensions(folderPath: String): String {
         return scanMutex.withLock {
             initialize()
@@ -280,8 +455,9 @@ object KotatsuExtensionLoader {
                     
                     folder.listFiles { file -> file.name == "plugin.jar" || file.name == "kotatsu_plugin.jar" || (file.extension == "jar" && file.name.contains("kotatsu")) }?.forEach { jar ->
                         try {
+                            val scannableJar = resolveScannableJar(jar)
                             val tempJar = File.createTempFile("kotatsu_ext_", ".jar").apply { deleteOnExit() }
-                            jar.copyTo(tempJar, overwrite = true)
+                            scannableJar.copyTo(tempJar, overwrite = true)
                             val classLoader = KotatsuPluginClassLoader(arrayOf(tempJar.toURI().toURL()), KotatsuExtensionLoader::class.java.classLoader)
                             classLoaders[jar.absolutePath] = classLoader
                         } catch (e: Exception) {
@@ -311,11 +487,12 @@ object KotatsuExtensionLoader {
                 System.err.println("[Kotatsu] Scanning JAR: ${jar.name}")
                 
                 try {
+                    val scannableJar = resolveScannableJar(jar)
                     val tempJar = File.createTempFile("kotatsu_ext_", ".jar").apply { deleteOnExit() }
-                    jar.copyTo(tempJar, overwrite = true)
+                    scannableJar.copyTo(tempJar, overwrite = true)
                     val classLoader = KotatsuPluginClassLoader(arrayOf(tempJar.toURI().toURL()), KotatsuExtensionLoader::class.java.classLoader)
                     
-                    val zipFile = ZipFile(jar)
+                    val zipFile = ZipFile(scannableJar)
                     var errorCount = 0
                     val maxErrorsToLog = 5
                     for (entry in zipFile.entries()) {
@@ -323,24 +500,8 @@ object KotatsuExtensionLoader {
                             val className = entry.name.replace('/', '.').replace('\\', '.').removeSuffix(".class")
                             try {
                                 val clazz = Class.forName(className, false, classLoader)
-                                val mangaParserClass = classLoader.loadClass("org.koitharu.kotatsu.parsers.MangaParser")
-                                val isMangaParser = mangaParserClass.isAssignableFrom(clazz)
-                                if (isMangaParser && 
-                                    !clazz.isInterface && 
-                                    !java.lang.reflect.Modifier.isAbstract(clazz.modifiers)) {
-                                    
-                                     val rawParser = try {
-                                        clazz.getDeclaredConstructor(MangaLoaderContext::class.java).newInstance(DesktopMangaLoaderContext)
-                                    } catch (e: Exception) {
-                                        val realException = if (e is java.lang.reflect.InvocationTargetException) e.targetException else e
-                                        if (errorCount < maxErrorsToLog) {
-                                            System.err.println("  [Kotatsu] Failed to instantiate with MangaLoaderContext constructor for $className: ${realException.message} (${realException.javaClass.name})")
-                                            realException.printStackTrace(System.err)
-                                        }
-                                        clazz.getDeclaredConstructor().newInstance()
-                                    }
-
-                                    val parserInstance = KotatsuMangaParserWrapper(rawParser, classLoader)
+                                val parserInstance = instantiateParser(clazz, classLoader)
+                                if (parserInstance != null) {
                                     val source = parserInstance.source
                                     val idStr = "kotatsu_" + source.name.replace(Regex("[^a-zA-Z0-9]"), "").lowercase()
                                     loadedParsers[idStr] = parserInstance
@@ -694,11 +855,26 @@ class KotatsuMangaParserWrapper(
         return emptyList()
     }
 
+    private fun loadAnyClass(vararg names: String): Class<*> {
+        for (name in names) {
+            try {
+                return childClassLoader.loadClass(name)
+            } catch (_: ClassNotFoundException) {}
+        }
+        throw ClassNotFoundException(names.joinToString(" or "))
+    }
+
     override suspend fun getList(offset: Int, order: SortOrder, filter: MangaListFilter): List<Manga> {
-        val childSortOrderClass = childClassLoader.loadClass("org.koitharu.kotatsu.parsers.model.SortOrder")
+        val childSortOrderClass = loadAnyClass(
+            "org.koitharu.kotatsu.parsers.model.SortOrder",
+            "org.skepsun.kototoro.parsers.model.SortOrder",
+        )
         val childOrder = childSortOrderClass.getMethod("valueOf", String::class.java).invoke(null, order.name)
 
-        val filterClass = childClassLoader.loadClass("org.koitharu.kotatsu.parsers.model.MangaListFilter")
+        val filterClass = loadAnyClass(
+            "org.koitharu.kotatsu.parsers.model.MangaListFilter",
+            "org.skepsun.kototoro.parsers.model.ContentListFilter",
+        )
         val emptySet = emptySet<Any>()
         val filterConstructor = filterClass.getConstructor(
             String::class.java,
@@ -915,11 +1091,11 @@ class KotatsuMangaParserWrapper(
     }
 
     private fun mapParentMangaToChild(parentManga: Manga): Any {
-        val mangaClass = childClassLoader.loadClass("org.koitharu.kotatsu.parsers.model.Manga")
-        val contentRatingClass = childClassLoader.loadClass("org.koitharu.kotatsu.parsers.model.ContentRating")
-        val mangaStateClass = childClassLoader.loadClass("org.koitharu.kotatsu.parsers.model.MangaState")
-        val mangaTagClass = childClassLoader.loadClass("org.koitharu.kotatsu.parsers.model.MangaTag")
-        val mangaSourceClass = childClassLoader.loadClass("org.koitharu.kotatsu.parsers.model.MangaSource")
+        val mangaClass = loadAnyClass("org.koitharu.kotatsu.parsers.model.Manga", "org.skepsun.kototoro.parsers.model.Content")
+        val contentRatingClass = loadAnyClass("org.koitharu.kotatsu.parsers.model.ContentRating", "org.skepsun.kototoro.parsers.model.ContentRating")
+        val mangaStateClass = loadAnyClass("org.koitharu.kotatsu.parsers.model.MangaState", "org.skepsun.kototoro.parsers.model.ContentState")
+        val mangaTagClass = loadAnyClass("org.koitharu.kotatsu.parsers.model.MangaTag", "org.skepsun.kototoro.parsers.model.ContentTag")
+        val mangaSourceClass = loadAnyClass("org.koitharu.kotatsu.parsers.model.MangaSource", "org.skepsun.kototoro.parsers.model.ContentSource")
         
         val contentRating = parentManga.contentRating
         val childContentRating = if (contentRating != null) {
@@ -985,8 +1161,8 @@ class KotatsuMangaParserWrapper(
     }
 
     private fun mapParentChapterToChild(parentChapter: MangaChapter): Any {
-        val chapterClass = childClassLoader.loadClass("org.koitharu.kotatsu.parsers.model.MangaChapter")
-        val mangaSourceClass = childClassLoader.loadClass("org.koitharu.kotatsu.parsers.model.MangaSource")
+        val chapterClass = loadAnyClass("org.koitharu.kotatsu.parsers.model.MangaChapter", "org.skepsun.kototoro.parsers.model.ContentChapter")
+        val mangaSourceClass = loadAnyClass("org.koitharu.kotatsu.parsers.model.MangaSource", "org.skepsun.kototoro.parsers.model.ContentSource")
         val childSource = rawParser.javaClass.getMethod("getSource").invoke(rawParser)
         
         val constructor = chapterClass.getConstructor(
@@ -1015,17 +1191,28 @@ class KotatsuMangaParserWrapper(
     }
 
     private fun mapParentPageToChild(parentPage: MangaPage): Any {
-        val pageClass = childClassLoader.loadClass("org.koitharu.kotatsu.parsers.model.MangaPage")
-        val mangaSourceClass = childClassLoader.loadClass("org.koitharu.kotatsu.parsers.model.MangaSource")
+        val pageClass = loadAnyClass("org.koitharu.kotatsu.parsers.model.MangaPage", "org.skepsun.kototoro.parsers.model.ContentPage")
+        val mangaSourceClass = loadAnyClass("org.koitharu.kotatsu.parsers.model.MangaSource", "org.skepsun.kototoro.parsers.model.ContentSource")
         val childSource = rawParser.javaClass.getMethod("getSource").invoke(rawParser)
-        
+
+        val constructor5 = pageClass.constructors.firstOrNull { it.parameterTypes.size == 5 }
+        if (constructor5 != null) {
+            return constructor5.newInstance(
+                parentPage.id,
+                parentPage.url,
+                parentPage.preview,
+                emptyMap<String, String>(),
+                childSource
+            )
+        }
+
         val constructor = pageClass.getConstructor(
             Long::class.javaPrimitiveType,
             String::class.java,
             String::class.java,
             mangaSourceClass
         )
-        
+
         return constructor.newInstance(
             parentPage.id,
             parentPage.url,
