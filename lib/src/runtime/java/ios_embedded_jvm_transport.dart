@@ -49,12 +49,11 @@ class IosEmbeddedJvmTransport implements RuntimeTransport {
         'jarPath': bridgeJarPath,
       });
       _started = true;
-    } on PlatformException catch (e, st) {
+    } on PlatformException catch (e) {
       throw RuntimeUnavailableException(
         'jvm',
         e.message ?? 'Failed to start iOS embedded JVM',
         cause: e,
-        stackTrace: st,
       );
     }
   }
