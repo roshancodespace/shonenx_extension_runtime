@@ -1,8 +1,9 @@
 import { defineConfig } from 'vitepress'
 
 export default defineConfig({
+  base: '/shonenx_extension_runtime/',
   title: 'ShonenX Extension Runtime',
-  description: 'Modular multi-engine Flutter extension runtime by RoshanCodespace for ShonenX',
+  description: 'Modular multi-engine Flutter extension runtime',
   themeConfig: {
     nav: [
       { text: 'Guide', link: '/getting-started/installation' },
