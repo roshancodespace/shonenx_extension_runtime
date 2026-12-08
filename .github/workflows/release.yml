@@ -56,13 +56,13 @@ jobs:
 
       - name: Build extension_desktop_runtime.jar
         working-directory: runtime_host/desktop
-        run: gradle shadowJar --no-daemon -Dorg.gradle.jvmargs="-Xmx1536m" -Dkotlin.daemon.jvm.options="-Xmx1024m" --max-workers=2
+        run: gradle buildRuntimeJar --no-daemon -Dorg.gradle.jvmargs="-Xmx1536m" -Dkotlin.daemon.jvm.options="-Xmx1024m" --max-workers=2
 
       - name: Upload runtime JAR artifact
         uses: actions/upload-artifact@v4
         with:
           name: extension_desktop_runtime
-          path: runtime_host/desktop/build/libs/*all.jar
+          path: runtime_host/desktop/build/libs/extension_desktop_runtime.jar
 
   build-android-runtime:
     name: Build Android Runtime Host APK
@@ -78,9 +78,6 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: Build extension_runtime_host.apk
         working-directory: runtime_host/android
