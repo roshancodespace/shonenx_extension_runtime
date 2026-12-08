@@ -32,18 +32,33 @@ object CloudStreamExtensionLoader {
 
     fun initialize() {
         if (initialized) return
-        
+
         try {
             val app = Application()
             val activity = androidx.appcompat.app.AppCompatActivity()
             com.lagradost.cloudstream3.CloudStreamApp.context = activity
             com.lagradost.cloudstream3.AcraApplication.context = activity
-            try { com.lagradost.cloudstream3.utils.DataStore.init(activity) } catch (_: Throwable) {}
-            
-            try { Injekt.addSingletonFactory<Application> { app } } catch (_: Throwable) {}
-            try { Injekt.addSingletonFactory<Context> { activity } } catch (_: Throwable) {}
-            try { Injekt.addSingletonFactory { NetworkHelper(activity) } } catch (_: Throwable) {}
-            try { Injekt.addSingletonFactory<okhttp3.OkHttpClient> { Injekt.get<NetworkHelper>().client } } catch (_: Throwable) {}
+            try {
+                com.lagradost.cloudstream3.utils.DataStore.init(activity)
+            } catch (_: Throwable) {
+            }
+
+            try {
+                Injekt.addSingletonFactory<Application> { app }
+            } catch (_: Throwable) {
+            }
+            try {
+                Injekt.addSingletonFactory<Context> { activity }
+            } catch (_: Throwable) {
+            }
+            try {
+                Injekt.addSingletonFactory { NetworkHelper(activity) }
+            } catch (_: Throwable) {
+            }
+            try {
+                Injekt.addSingletonFactory<okhttp3.OkHttpClient> { Injekt.get<NetworkHelper>().client }
+            } catch (_: Throwable) {
+            }
             try {
                 Injekt.addSingletonFactory<Json> {
                     Json {
@@ -51,7 +66,8 @@ object CloudStreamExtensionLoader {
                         explicitNulls = false
                     }
                 }
-            } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+            }
         } catch (e: Throwable) {
             System.err.println("CloudStream initialize error: ${e.message}")
         }
@@ -68,30 +84,38 @@ object CloudStreamExtensionLoader {
 
         folder.listFiles { file -> file.extension == "jar" }?.forEach { jar ->
             System.err.println("[CS] Scanning: ${jar.name}")
-            
+
             val jarProcessThread = Thread {
                 try {
-                    val zipFile = ZipFile(jar)
-                    val manifestEntry = zipFile.getEntry("manifest.json") ?: zipFile.getEntry("plugins.manifest")
-                    if (manifestEntry == null) {
-                        System.err.println("  [CS] Skipped ${jar.name}: no manifest.json or plugins.manifest found")
-                        zipFile.close()
-                        return@Thread
-                    }
+                    var pluginClassName = ""
+                    var version = "1.0.0"
+                    var manifestIconUrl: String? = null
+                    ZipFile(jar).use { zipFile ->
+                        val manifestEntry = zipFile.getEntry("manifest.json") ?: zipFile.getEntry("plugins.manifest")
+                        if (manifestEntry == null) {
+                            System.err.println("  [CS] Skipped ${jar.name}: no manifest.json or plugins.manifest found")
+                            return@Thread
+                        }
 
-                    val manifestContent = zipFile.getInputStream(manifestEntry).bufferedReader().use { it.readText() }
-                    val manifest = gson.fromJson(manifestContent, JsonObject::class.java)
-                    val pluginClassName = manifest.get("pluginClassName")?.asString ?: ""
-                    val version = manifest.get("version")?.asString ?: "1.0.0"
-                    System.err.println("  [CS] Manifest: pluginClassName='$pluginClassName' version='$version'")
-                    zipFile.close()
+                        val manifestContent = zipFile.getInputStream(manifestEntry).bufferedReader().use { it.readText() }
+                        val manifest = gson.fromJson(manifestContent, JsonObject::class.java)
+                        pluginClassName = manifest.get("pluginClassName")?.asString ?: ""
+                        version = manifest.get("version")?.asString ?: "1.0.0"
+                        manifestIconUrl = manifest.get("iconUrl")?.asString
+                        System.err.println("  [CS] Manifest: pluginClassName='$pluginClassName' version='$version'")
+                    }
 
                     val tempJar = File.createTempFile("cs_ext_", ".jar").apply { deleteOnExit() }
                     jar.copyTo(tempJar, overwrite = true)
-                    val classLoader = com.anymex.desktop.ChildFirstURLClassLoader(arrayOf(tempJar.toURI().toURL()), CloudStreamExtensionLoader::class.java.classLoader)
-                    
+                    val classLoader = com.anymex.desktop.ChildFirstURLClassLoader(
+                        arrayOf(tempJar.toURI().toURL()),
+                        CloudStreamExtensionLoader::class.java.classLoader
+                    )
+
                     val pluginClass = if (pluginClassName.isNotEmpty()) {
-                        try { Class.forName(pluginClassName, false, classLoader) } catch (e: Throwable) {
+                        try {
+                            Class.forName(pluginClassName, false, classLoader)
+                        } catch (e: Throwable) {
                             System.err.println("  [CS] Could not load pluginClass '$pluginClassName': ${e.javaClass.simpleName}: ${e.message}")
                             null
                         }
@@ -99,14 +123,14 @@ object CloudStreamExtensionLoader {
 
                     if (pluginClass != null) {
                         try {
-                            populatePlugin(pluginClass, version, pluginClassName, jar.nameWithoutExtension, jsonArray)
+                            populatePlugin(pluginClass, version, pluginClassName, jar.nameWithoutExtension, manifestIconUrl, jsonArray)
                         } catch (e: Throwable) {
                             System.err.println("  [CS] Error initializing $pluginClassName: ${e.message}")
                         }
                     }
 
                     val beforeCount = jsonArray.size()
-                    findMainApisInJar(jar, classLoader, version, jsonArray)
+                    findMainApisInJar(jar, classLoader, version, manifestIconUrl, jsonArray)
                     val afterCount = jsonArray.size()
                     if (afterCount == beforeCount && pluginClass == null) {
                         System.err.println("  [CS] No APIs found in ${jar.name}")
@@ -116,7 +140,7 @@ object CloudStreamExtensionLoader {
                     System.err.println("  [CS] Error processing ${jar.name}: ${e.javaClass.simpleName}: ${e.message}")
                 }
             }
-            
+
             jarProcessThread.isDaemon = true
             jarProcessThread.start()
             jarProcessThread.join(20000L)
@@ -131,9 +155,53 @@ object CloudStreamExtensionLoader {
         return finalJson
     }
 
-    private fun populatePlugin(pluginClass: Class<*>, version: String, className: String, jarName: String, jsonArray: com.google.gson.JsonArray): Any? {
+    suspend fun unloadPlugin(apiName: String, jarName: String = ""): Boolean = scanMutex.withLock {
+        var removed = false
+        if (apiName.isNotBlank()) {
+            if (loadedMap.remove(apiName) != null) removed = true
+            val stripped = apiName.removePrefix("cs_")
+            loadedMap.entries.removeIf { entry ->
+                val match = entry.key.equals(apiName, ignoreCase = true) ||
+                    entry.value.name.equals(apiName, ignoreCase = true) ||
+                    entry.value.name.equals(stripped, ignoreCase = true)
+                if (match) removed = true
+                match
+            }
+            com.lagradost.cloudstream3.APIHolder.apis.removeIf { api ->
+                val apiId = "cs_" + api.name.replace(Regex("[^a-zA-Z0-9]"), "").lowercase()
+                apiId.equals(apiName, ignoreCase = true) ||
+                    api.name.equals(apiName, ignoreCase = true) ||
+                    api.name.equals(stripped, ignoreCase = true)
+            }
+        }
+        if (jarName.isNotBlank()) {
+            val targetPrefix = "$jarName."
+            classLoaders.entries.removeIf { entry ->
+                val fileName = File(entry.key).name
+                val match = fileName.startsWith(targetPrefix, ignoreCase = true) ||
+                    File(entry.key).nameWithoutExtension.equals(jarName, ignoreCase = true)
+                if (match) {
+                    try {
+                        entry.value.close()
+                    } catch (_: Throwable) {}
+                    removed = true
+                }
+                match
+            }
+        }
+        removed
+    }
+
+    private fun populatePlugin(
+        pluginClass: Class<*>,
+        version: String,
+        className: String,
+        jarName: String,
+        iconUrl: String?,
+        jsonArray: com.google.gson.JsonArray
+    ): Any? {
         val instance = instantiateApi(pluginClass) ?: return null
-        
+
         if (instance is com.lagradost.cloudstream3.plugins.Plugin) {
             val preApis = com.lagradost.cloudstream3.APIHolder.apis.toList()
             val context = androidx.appcompat.app.AppCompatActivity()
@@ -143,7 +211,9 @@ object CloudStreamExtensionLoader {
                         pluginClass.methods.firstOrNull {
                             it.name == "load" && it.parameterCount == 1 && it.parameterTypes[0].isAssignableFrom(context.javaClass)
                         }
-                    } catch (_: Throwable) { null }
+                    } catch (_: Throwable) {
+                        null
+                    }
 
                     if (loadMethod != null) {
                         System.err.println("  [CS] Calling load(${loadMethod.parameterTypes[0].simpleName}) on $className")
@@ -161,42 +231,52 @@ object CloudStreamExtensionLoader {
             loadThread.isDaemon = true
             loadThread.start()
             loadThread.join(10000L)
-            
+
             val postApis = com.lagradost.cloudstream3.APIHolder.apis.toList()
             val newApis = postApis.filter { it !in preApis }
             if (newApis.isNotEmpty()) {
                 System.err.println("  [CS] Plugin $className registered ${newApis.size} API(s)")
-                newApis.forEach { addApiToJson(it, version, it.javaClass.name, jarName, jsonArray) }
+                newApis.forEach { addApiToJson(it, version, it.javaClass.name, jarName, iconUrl, jsonArray) }
                 return instance
             } else {
                 System.err.println("  [CS] Plugin $className registered 0 APIs after load()")
             }
         }
-        
+
         if (isMainApiClass(pluginClass)) {
             val api = instance as? MainAPI
             if (api != null) {
-                addApiToJson(api, version, className, jarName, jsonArray)
+                addApiToJson(api, version, className, jarName, iconUrl, jsonArray)
                 return instance
             }
         }
         return null
     }
 
-    private fun addApiToJson(apiInstance: MainAPI, version: String, className: String, jarName: String, jsonArray: com.google.gson.JsonArray) {
+    private fun addApiToJson(
+        apiInstance: MainAPI,
+        version: String,
+        className: String,
+        jarName: String,
+        iconUrl: String?,
+        jsonArray: com.google.gson.JsonArray
+    ) {
         val idStr = "cs_" + apiInstance.name.replace(Regex("[^a-zA-Z0-9]"), "").lowercase()
-        
+
         synchronized(jsonArray) {
             if (jsonArray.any { it.asJsonObject.get("id").asString == idStr }) return
 
             System.err.println("  [CS] Found API: ${apiInstance.name}")
-            
+
             val extObj = JsonObject().apply {
                 addProperty("id", idStr)
                 addProperty("name", apiInstance.name)
                 addProperty("lang", apiInstance.lang)
                 addProperty("type", "anime")
                 addProperty("baseUrl", apiInstance.mainUrl)
+                if (!iconUrl.isNullOrBlank()) {
+                    addProperty("iconUrl", iconUrl)
+                }
                 addProperty("isNsfw", false)
                 addProperty("version", version)
                 addProperty("pkgName", "cloudstream.plugin")
@@ -216,7 +296,7 @@ object CloudStreamExtensionLoader {
     private fun isMainApiClass(clazz: Class<*>): Boolean {
         if (clazz.isInterface || java.lang.reflect.Modifier.isAbstract(clazz.modifiers)) return false
         if (MainAPI::class.java.isAssignableFrom(clazz)) return true
-        
+
         var curr: Class<*>? = clazz
         while (curr != null) {
             val name = curr.name
@@ -227,30 +307,36 @@ object CloudStreamExtensionLoader {
         return false
     }
 
-    private fun findMainApisInJar(jar: File, classLoader: URLClassLoader, version: String, jsonArray: com.google.gson.JsonArray) {
-        val zipFile = ZipFile(jar)
-        val candidates = zipFile.entries()
-            .toList()
-            .filter { it.name.endsWith(".class") && !it.name.contains("$") }
-        System.err.println("  [CS] Inspecting ${candidates.size} top-level classes in ${jar.name}")
-        for (entry in candidates) {
-            val className = entry.name.replace('/', '.').replace('\\', '.').removeSuffix(".class")
-            try {
-                val clazz = Class.forName(className, false, classLoader)
-                if (isMainApiClass(clazz)) {
-                    System.err.println("  [CS] Candidate API class: $className")
-                    val apiInstance = instantiateApi(clazz) as? MainAPI
-                    if (apiInstance != null) {
-                        addApiToJson(apiInstance, version, className, jar.nameWithoutExtension, jsonArray)
-                    } else {
-                        System.err.println("    [CS] Could not instantiate $className (not a MainAPI or instantiation failed)")
+    private fun findMainApisInJar(
+        jar: File,
+        classLoader: URLClassLoader,
+        version: String,
+        iconUrl: String?,
+        jsonArray: com.google.gson.JsonArray
+    ) {
+        ZipFile(jar).use { zipFile ->
+            val candidates = zipFile.entries()
+                .toList()
+                .filter { it.name.endsWith(".class") && !it.name.contains("$") }
+            System.err.println("  [CS] Inspecting ${candidates.size} top-level classes in ${jar.name}")
+            for (entry in candidates) {
+                val className = entry.name.replace('/', '.').replace('\\', '.').removeSuffix(".class")
+                try {
+                    val clazz = Class.forName(className, false, classLoader)
+                    if (isMainApiClass(clazz)) {
+                        System.err.println("  [CS] Candidate API class: $className")
+                        val apiInstance = instantiateApi(clazz) as? MainAPI
+                        if (apiInstance != null) {
+                            addApiToJson(apiInstance, version, className, jar.nameWithoutExtension, iconUrl, jsonArray)
+                        } else {
+                            System.err.println("    [CS] Could not instantiate $className (not a MainAPI or instantiation failed)")
+                        }
                     }
+                } catch (e: Throwable) {
+                    System.err.println("    [CS] Skipped $className: ${e.javaClass.simpleName}: ${e.message}")
                 }
-            } catch (e: Throwable) {
-                System.err.println("    [CS] Skipped $className: ${e.javaClass.simpleName}: ${e.message}")
             }
         }
-        zipFile.close()
     }
 
     private fun instantiateApi(clazz: Class<*>): Any? {
@@ -306,18 +392,19 @@ object CloudStreamExtensionLoader {
         }
     }
 
-    suspend fun fetchVideoListStream(sourceId: String, url: String, onLinkFound: (String) -> Unit) = withContext(Dispatchers.IO) {
-        val api = loadedMap[sourceId] ?: return@withContext
-        try {
-            withTimeout(120000L) {
-                val methods = CloudStreamSourceMethods(api)
-                methods.loadLinksStream(url) { link ->
-                    onLinkFound(gson.toJson(link))
+    suspend fun fetchVideoListStream(sourceId: String, url: String, onLinkFound: (String) -> Unit) =
+        withContext(Dispatchers.IO) {
+            val api = loadedMap[sourceId] ?: return@withContext
+            try {
+                withTimeout(120000L) {
+                    val methods = CloudStreamSourceMethods(api)
+                    methods.loadLinksStream(url) { link ->
+                        onLinkFound(gson.toJson(link))
+                    }
                 }
+            } catch (e: Throwable) {
             }
-        } catch (e: Throwable) {
         }
-    }
 
     fun setBaseUrl(sourceId: String, baseUrl: String): Boolean {
         val api = loadedMap[sourceId] ?: return false

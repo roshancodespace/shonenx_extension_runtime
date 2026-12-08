@@ -288,4 +288,92 @@ void main() {
 
     await framework.dispose();
   });
+
+  test('CloudStream preserves iconUrl when runtime renames provider and uninstalls cleanly', () async {
+    final tempDir = await Directory.systemTemp.createTemp('cs_icon_uninstall_test');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    var installedOnDisk = false;
+    var unloadedCalled = false;
+    final transport = _MockJvmTransport((method, args) {
+      if (method == 'csLoadPlugin') {
+        installedOnDisk = true;
+        return '[]';
+      }
+      if (method == 'csUnloadPlugin') {
+        unloadedCalled = true;
+        installedOnDisk = false;
+        return true;
+      }
+      if (method == 'csGetInstalledPlugins') {
+        if (!installedOnDisk) return const [];
+        return [
+          {
+            'id': 'cs_moviebox',
+            'name': 'Moviebox',
+            'iconUrl': '',
+            'jarName': 'MovieBoxProvider',
+            'version': '1.0.0',
+          }
+        ];
+      }
+      return null;
+    });
+
+    final httpClient = MockClient((req) async {
+      if (req.url.toString().endsWith('MovieBoxProvider.cs3')) {
+        return http.Response.bytes([0x50, 0x4B, 0x03, 0x04], 200);
+      }
+      return http.Response(
+        jsonEncode([
+          {
+            'name': 'MovieBoxProvider',
+            'internalName': 'MovieBoxProvider',
+            'version': '1.0.0',
+            'iconUrl': 'https://www.google.com/s2/favicons?domain=moviebox.ph&sz=%size%',
+            'url': 'https://cs.example/MovieBoxProvider.cs3',
+          }
+        ]),
+        200,
+      );
+    });
+
+    final framework = await ExtensionFramework.initialize(
+      config: FrameworkConfig(
+        storageDirectory: tempDir,
+        httpClient: httpClient,
+        registerDefaultRuntimes: false,
+        runtimes: [_MockJvmProvider(transport)],
+        engines: [CloudStreamEngine()],
+      ),
+    );
+
+    final cs = framework.engines.require('cloudstream');
+    await cs.addRepository('https://cs.example/plugins.json');
+    final avail = await framework.fetchAvailable(engineId: 'cloudstream', forceRefresh: true);
+    expect(avail, hasLength(1));
+    expect(
+      avail.single.iconUrl,
+      'https://www.google.com/s2/favicons?domain=moviebox.ph&sz=128',
+    );
+
+    await framework.install(avail.single);
+    final extFile = File('${tempDir.path}/extensions/cloudstream/MovieBoxProvider.cs3');
+    expect(await extFile.exists(), isTrue);
+
+    final installed = await framework.fetchInstalled(engineId: 'cloudstream');
+    expect(installed, hasLength(1));
+    expect(installed.single.name, 'Moviebox');
+    expect(
+      installed.single.iconUrl,
+      'https://www.google.com/s2/favicons?domain=moviebox.ph&sz=128',
+    );
+
+    await framework.uninstall(installed.single);
+    expect(unloadedCalled, isTrue);
+    expect(await extFile.exists(), isFalse);
+    expect(await framework.fetchInstalled(engineId: 'cloudstream'), isEmpty);
+
+    await framework.dispose();
+  });
 }

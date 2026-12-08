@@ -171,6 +171,11 @@ class AniyomiEngine extends ExtensionEngine {
       final hasUpdate =
           avail != null && isNewerVersion(avail.version, version);
 
+      final rawIcon = map['iconUrl']?.toString().trim();
+      final iconUrl = (rawIcon != null && rawIcon.isNotEmpty)
+          ? rawIcon
+          : avail?.iconUrl;
+
       installed.add(
         ExtensionSource(
           id: map['id']?.toString() ?? '',
@@ -181,7 +186,7 @@ class AniyomiEngine extends ExtensionEngine {
           version: version,
           latestVersion: avail?.version,
           baseUrl: map['baseUrl']?.toString(),
-          iconUrl: map['iconUrl']?.toString() ?? avail?.iconUrl,
+          iconUrl: iconUrl,
           repoUrl: avail?.repoUrl,
           isNsfw: map['isNsfw'] as bool? ?? false,
           isInstalled: true,
@@ -225,11 +230,29 @@ class AniyomiEngine extends ExtensionEngine {
 
   @override
   Future<void> uninstall(ExtensionSource source) async {
-    final pkg = source.metadata['pkgName']?.toString() ?? source.id;
-    for (final ext in const ['apk', 'jar']) {
-      final file = File(p.join(_extDir!.path, '$pkg.$ext'));
-      if (await file.exists()) {
-        await file.delete();
+    final apkName = source.metadata['apkName']?.toString();
+    final candidates = <String>{
+      if (source.metadata['pkgName'] != null &&
+          source.metadata['pkgName'].toString().isNotEmpty)
+        source.metadata['pkgName'].toString(),
+      if (apkName != null && apkName.isNotEmpty) ...[
+        apkName,
+        p.basenameWithoutExtension(apkName),
+      ],
+      source.id,
+    };
+    for (final name in candidates) {
+      if (name.endsWith('.apk') || name.endsWith('.jar')) {
+        final direct = File(p.join(_extDir!.path, name));
+        if (await direct.exists()) {
+          await direct.delete();
+        }
+      }
+      for (final ext in const ['apk', 'jar']) {
+        final file = File(p.join(_extDir!.path, '$name.$ext'));
+        if (await file.exists()) {
+          await file.delete();
+        }
       }
     }
   }

@@ -186,6 +186,9 @@ private fun registerDefaultHandlers(router: MethodRouter) {
         convertPendingCs3InDir(File(folder))
         CloudStreamExtensionLoader.loadExtensions(folder)
     }
+    router.register("csUnloadPlugin") { args, _ ->
+        CloudStreamExtensionLoader.unloadPlugin(args.str("apiName"), args.str("jarName"))
+    }
     router.register("csGetPopular") { _, _ ->
         mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
     }

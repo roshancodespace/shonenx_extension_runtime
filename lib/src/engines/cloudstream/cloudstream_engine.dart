@@ -170,6 +170,12 @@ class CloudStreamEngine extends ExtensionEngine {
     return const [];
   }
 
+  static String? _normalizeIconUrl(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    return trimmed.replaceAll('%size%', '128');
+  }
+
   List<ExtensionSource> _parsePluginList(List<dynamic> list, String repoUrl) {
     return list.whereType<Map<dynamic, dynamic>>().map((raw) {
       final map = Map<String, dynamic>.from(raw);
@@ -186,7 +192,7 @@ class CloudStreamEngine extends ExtensionEngine {
         lang: lang.isEmpty ? 'all' : lang,
         version: version,
         baseUrl: map['baseUrl']?.toString(),
-        iconUrl: map['iconUrl']?.toString(),
+        iconUrl: _normalizeIconUrl(map['iconUrl']?.toString()),
         repoUrl: repoUrl,
         packageUrl: pluginUrl,
         supportsPopular: true,
@@ -222,6 +228,14 @@ class CloudStreamEngine extends ExtensionEngine {
       final rawId = s.id.toLowerCase();
       availByKey[rawId] = s;
       availByKey[rawId.replaceFirst(RegExp(r'^cs_'), '')] = s;
+      final lowerName = s.name.toLowerCase();
+      if (lowerName.isNotEmpty) {
+        availByKey.putIfAbsent(lowerName, () => s);
+        final sanitizedName = lowerName.replaceAll(RegExp(r'[^a-z0-9]'), '');
+        if (sanitizedName.isNotEmpty) {
+          availByKey.putIfAbsent(sanitizedName, () => s);
+        }
+      }
       final internal = s.metadata['internalName']?.toString().toLowerCase();
       if (internal != null && internal.isNotEmpty) {
         availByKey[internal] = s;
@@ -241,16 +255,20 @@ class CloudStreamEngine extends ExtensionEngine {
       final map = Map<String, dynamic>.from(item);
       final rawId = (map['id'] ?? map['apiName'] ?? '').toString();
       final strippedId = rawId.toLowerCase().replaceFirst(RegExp(r'^cs_'), '');
-      final jarName = map['jarName']?.toString() ?? '';
+      final rawPluginPath = (map['jarName'] ?? map['plugin'] ?? map['sourcePlugin'] ?? '').toString();
+      final jarName = rawPluginPath.isEmpty ? '' : p.basenameWithoutExtension(rawPluginPath);
       final rawName = (map['name'] ?? '').toString();
       final internalName = (map['internalName'] ?? rawName).toString();
 
       final meta = jarName.isNotEmpty ? metaByJar[jarName.toLowerCase()] : null;
+      final metaInternal = meta?.metadata['internalName']?.toString().toLowerCase() ?? '';
       final avail = availByKey[meta?.id.toLowerCase() ?? ''] ??
+          availByKey[metaInternal] ??
           availByKey[jarName.toLowerCase()] ??
           availByKey[rawId.toLowerCase()] ??
           availByKey[strippedId] ??
-          availByKey[internalName.toLowerCase()];
+          availByKey[internalName.toLowerCase()] ??
+          availByKey[rawName.toLowerCase()];
       final resolvedMeta = avail ?? meta;
 
       final idStr = (map['id'] ?? resolvedMeta?.id ?? internalName).toString().toLowerCase();
@@ -271,6 +289,9 @@ class CloudStreamEngine extends ExtensionEngine {
       }
 
       final version = map['version']?.toString() ?? resolvedMeta?.version ?? '1.0.0';
+      final resolvedJarName = jarName.isNotEmpty
+          ? jarName
+          : (resolvedMeta?.metadata['jarName']?.toString() ?? '');
       results.add(
         ExtensionSource(
           id: idStr,
@@ -284,12 +305,14 @@ class CloudStreamEngine extends ExtensionEngine {
           version: version,
           latestVersion: avail?.version,
           baseUrl: baseUrl,
-          iconUrl: map['iconUrl']?.toString() ?? resolvedMeta?.iconUrl,
-          repoUrl: resolvedMeta?.repoUrl,
+          iconUrl: _normalizeIconUrl(map['iconUrl']?.toString()) ??
+              _normalizeIconUrl(resolvedMeta?.iconUrl) ??
+              _normalizeIconUrl(meta?.iconUrl),
+          repoUrl: resolvedMeta?.repoUrl ?? meta?.repoUrl,
           isInstalled: true,
           hasUpdate: avail != null && isNewerVersion(avail.version, version),
           metadata: {
-            if (jarName.isNotEmpty) 'jarName': jarName,
+            if (resolvedJarName.isNotEmpty) 'jarName': resolvedJarName,
             if (resolvedMeta != null) 'sourceId': resolvedMeta.id,
             'internalName':
                 resolvedMeta?.metadata['internalName'] ??
@@ -358,24 +381,71 @@ class CloudStreamEngine extends ExtensionEngine {
   @override
   Future<void> uninstall(ExtensionSource source) async {
     final jarKey = source.metadata['jarName']?.toString();
-    final safeName = (jarKey != null && jarKey.isNotEmpty
-            ? jarKey
-            : (source.metadata['internalName'] ?? source.id).toString())
-        .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
-    for (final ext in const ['cs3', 'jar']) {
-      final file = File(p.join(_extDir!.path, '$safeName.$ext'));
-      if (await file.exists()) {
-        await file.delete();
+    final existingMeta = await _repoStore!.loadCachedCatalog('installed_meta');
+
+    bool matchesMeta(ExtensionSource s) {
+      if (s.id == source.id || 'cs_${s.id}' == source.id) return true;
+      if (jarKey != null &&
+          jarKey.isNotEmpty &&
+          s.metadata['jarName']?.toString() == jarKey) {
+        return true;
+      }
+      final sourceId = source.metadata['sourceId']?.toString();
+      if (sourceId != null && sourceId.isNotEmpty && s.id == sourceId) {
+        return true;
+      }
+      final internal = source.metadata['internalName']?.toString();
+      if (internal != null &&
+          internal.isNotEmpty &&
+          s.metadata['internalName']?.toString() == internal) {
+        return true;
+      }
+      return false;
+    }
+
+    final candidateNames = <String>{
+      if (jarKey != null && jarKey.isNotEmpty) jarKey,
+      if (source.metadata['internalName'] != null &&
+          source.metadata['internalName'].toString().isNotEmpty)
+        source.metadata['internalName'].toString(),
+      if (source.metadata['sourceId'] != null &&
+          source.metadata['sourceId'].toString().isNotEmpty)
+        source.metadata['sourceId'].toString(),
+      source.id,
+      for (final m in existingMeta.where(matchesMeta)) ...[
+        if (m.metadata['jarName'] != null &&
+            m.metadata['jarName'].toString().isNotEmpty)
+          m.metadata['jarName'].toString(),
+        if (m.metadata['internalName'] != null &&
+            m.metadata['internalName'].toString().isNotEmpty)
+          m.metadata['internalName'].toString(),
+        m.id,
+      ],
+    };
+
+    try {
+      final transport = await _ctx.runtimes.acquireTransport('jvm');
+      await transport.invoke('csUnloadPlugin', {
+        'apiName': source.id,
+        'jarName': jarKey ?? '',
+      });
+    } catch (_) {}
+
+    for (final rawName in candidateNames) {
+      final safeName = rawName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      for (final name in {rawName, safeName}) {
+        if (name.isEmpty) continue;
+        for (final ext in const ['cs3', 'jar']) {
+          final file = File(p.join(_extDir!.path, '$name.$ext'));
+          if (await file.exists()) {
+            await file.delete();
+          }
+        }
       }
     }
-    final existingMeta = await _repoStore!.loadCachedCatalog('installed_meta');
+
     await _repoStore!.saveCachedCatalog(
-      existingMeta
-          .where((s) =>
-              s.id != source.id &&
-              'cs_${s.id}' != source.id &&
-              s.metadata['jarName']?.toString() != jarKey)
-          .toList(),
+      existingMeta.where((s) => !matchesMeta(s)).toList(),
       'installed_meta',
     );
   }
