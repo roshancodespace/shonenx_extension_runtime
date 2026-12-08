@@ -211,38 +211,82 @@ class CloudStreamEngine extends ExtensionEngine {
     });
 
     final available = await _repoStore!.loadCachedCatalog();
-    final availByInternal = {
-      for (final s in available)
-        (s.metadata['internalName'] ?? s.name).toString().toLowerCase(): s,
-    };
+    final installedMeta = await _repoStore!.loadCachedCatalog('installed_meta');
+    final availByKey = <String, ExtensionSource>{};
+    void indexSource(ExtensionSource s) {
+      final rawId = s.id.toLowerCase();
+      availByKey[rawId] = s;
+      availByKey[rawId.replaceFirst(RegExp(r'^cs_'), '')] = s;
+      final internal = s.metadata['internalName']?.toString().toLowerCase();
+      if (internal != null && internal.isNotEmpty) {
+        availByKey[internal] = s;
+      }
+      final normName = s.name.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toLowerCase();
+      if (normName.isNotEmpty) {
+        availByKey[normName] = s;
+      }
+    }
+
+    for (final s in available) {
+      indexSource(s);
+    }
+    for (final s in installedMeta) {
+      indexSource(s);
+    }
 
     final list = TachiyomiModelMapper.decodeList(raw);
-    return list.whereType<Map<dynamic, dynamic>>().map((item) {
+    final results = <ExtensionSource>[];
+    for (final item in list.whereType<Map<dynamic, dynamic>>()) {
       final map = Map<String, dynamic>.from(item);
-      final internalName = (map['internalName'] ?? map['name'] ?? '').toString();
-      final avail = availByInternal[internalName.toLowerCase()];
+      final rawId = (map['id'] ?? map['apiName'] ?? '').toString();
+      final strippedId = rawId.toLowerCase().replaceFirst(RegExp(r'^cs_'), '');
+      final rawName = (map['name'] ?? '').toString();
+      final normName = rawName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toLowerCase();
+      final internalName = (map['internalName'] ?? rawName).toString();
+
+      final avail = availByKey[rawId.toLowerCase()] ??
+          availByKey[strippedId] ??
+          availByKey[internalName.toLowerCase()] ??
+          availByKey[normName];
+
+      final idStr = (map['id'] ?? avail?.id ?? internalName).toString().toLowerCase();
+      final savedBaseUrl = await _ctx.storage.getString('cs_pref_${idStr}_base_url');
+      final baseUrl = (savedBaseUrl != null && savedBaseUrl.trim().isNotEmpty)
+          ? savedBaseUrl.trim()
+          : (map['mainUrl']?.toString() ?? map['baseUrl']?.toString() ?? avail?.baseUrl);
+
+      if (savedBaseUrl != null && savedBaseUrl.trim().isNotEmpty) {
+        unawaited(
+          transport.invoke('csSetBaseUrl', {
+            'apiName': idStr,
+            'baseUrl': savedBaseUrl.trim(),
+          }).catchError((_) => false),
+        );
+      }
+
       final version = map['version']?.toString() ?? avail?.version ?? '1.0.0';
-      return ExtensionSource(
-        id: (map['id'] ?? avail?.id ?? (internalName.isNotEmpty ? internalName : map['apiName']))
-            .toString()
-            .toLowerCase(),
-        engineId: id,
-        name: map['name']?.toString() ?? internalName,
-        mediaType: MediaType.anime,
-        lang: map['language']?.toString() ?? avail?.lang ?? 'all',
-        version: version,
-        latestVersion: avail?.version,
-        baseUrl: map['mainUrl']?.toString() ?? map['baseUrl']?.toString(),
-        iconUrl: map['iconUrl']?.toString() ?? avail?.iconUrl,
-        repoUrl: avail?.repoUrl,
-        isInstalled: true,
-        hasUpdate: avail != null && isNewerVersion(avail.version, version),
-        metadata: {
-          'internalName': internalName,
-          'hasSettings': map['hasSettings'] == true,
-        },
+      results.add(
+        ExtensionSource(
+          id: idStr,
+          engineId: id,
+          name: rawName.isNotEmpty ? rawName : (avail?.name ?? internalName),
+          mediaType: MediaType.anime,
+          lang: map['language']?.toString() ?? map['lang']?.toString() ?? avail?.lang ?? 'all',
+          version: version,
+          latestVersion: avail?.version,
+          baseUrl: baseUrl,
+          iconUrl: map['iconUrl']?.toString() ?? avail?.iconUrl,
+          repoUrl: avail?.repoUrl,
+          isInstalled: true,
+          hasUpdate: avail != null && isNewerVersion(avail.version, version),
+          metadata: {
+            'internalName': avail?.id ?? (internalName.isNotEmpty ? internalName : strippedId),
+            'hasSettings': true,
+          },
+        ),
       );
-    }).toList();
+    }
+    return results;
   }
 
   @override
@@ -279,6 +323,15 @@ class CloudStreamEngine extends ExtensionEngine {
       'folderPath': _extDir!.path,
       'path': destPath,
     });
+
+    final existingMeta = await _repoStore!.loadCachedCatalog('installed_meta');
+    await _repoStore!.saveCachedCatalog(
+      [
+        ...existingMeta.where((s) => s.id != source.id),
+        source.copyWith(isInstalled: true),
+      ],
+      'installed_meta',
+    );
   }
 
   @override
@@ -292,6 +345,13 @@ class CloudStreamEngine extends ExtensionEngine {
         await file.delete();
       }
     }
+    final existingMeta = await _repoStore!.loadCachedCatalog('installed_meta');
+    await _repoStore!.saveCachedCatalog(
+      existingMeta
+          .where((s) => s.id != source.id && 'cs_${s.id}' != source.id)
+          .toList(),
+      'installed_meta',
+    );
   }
 
   @override
@@ -416,5 +476,38 @@ class CloudStreamSession extends ExtensionSession {
       }
     }();
     return controller.stream;
+  }
+
+  @override
+  Future<List<SourcePreference>> getPreferences() async {
+    final savedUrl = await _context.storage.getString('cs_pref_${source.id}_base_url');
+    final effectiveUrl = (savedUrl != null && savedUrl.trim().isNotEmpty)
+        ? savedUrl.trim()
+        : (source.baseUrl ?? '');
+    return [
+      SourcePreference(
+        key: 'base_url',
+        type: 'text',
+        title: 'Base URL / Domain Override',
+        summary: 'Override the provider domain if blocked or changed',
+        value: effectiveUrl,
+        defaultValue: source.baseUrl ?? '',
+      ),
+    ];
+  }
+
+  @override
+  Future<bool> setPreference(SourcePreference preference, dynamic value) async {
+    if (preference.key != 'base_url') return false;
+    final url = value?.toString().trim() ?? '';
+    await _context.storage.setString('cs_pref_${source.id}_base_url', url);
+    if (url.isNotEmpty) {
+      final transport = await _transport;
+      await transport.invoke('csSetBaseUrl', {
+        'apiName': source.id,
+        'baseUrl': url,
+      });
+    }
+    return true;
   }
 }

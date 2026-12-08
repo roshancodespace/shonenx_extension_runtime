@@ -316,4 +316,12 @@ object CloudStreamExtensionLoader {
         } catch (e: Throwable) {
         }
     }
+
+    fun setBaseUrl(sourceId: String, baseUrl: String): Boolean {
+        val api = loadedMap[sourceId] ?: return false
+        val trimmed = baseUrl.trim()
+        if (trimmed.isEmpty()) return false
+        api.mainUrl = trimmed
+        return true
+    }
 }

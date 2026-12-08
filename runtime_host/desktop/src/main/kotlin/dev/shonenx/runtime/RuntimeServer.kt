@@ -207,6 +207,9 @@ private fun registerDefaultHandlers(router: MethodRouter) {
         }
         "completed"
     }
+    router.register("csSetBaseUrl") { args, _ ->
+        CloudStreamExtensionLoader.setBaseUrl(args.str("apiName"), args.str("baseUrl"))
+    }
 
     // --- Network / Session ---
     router.register("setCookies") { args, _ ->
