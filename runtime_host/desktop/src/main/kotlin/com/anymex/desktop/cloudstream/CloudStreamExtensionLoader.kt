@@ -99,7 +99,7 @@ object CloudStreamExtensionLoader {
 
                     if (pluginClass != null) {
                         try {
-                            populatePlugin(pluginClass, version, pluginClassName, jsonArray)
+                            populatePlugin(pluginClass, version, pluginClassName, jar.nameWithoutExtension, jsonArray)
                         } catch (e: Throwable) {
                             System.err.println("  [CS] Error initializing $pluginClassName: ${e.message}")
                         }
@@ -131,7 +131,7 @@ object CloudStreamExtensionLoader {
         return finalJson
     }
 
-    private fun populatePlugin(pluginClass: Class<*>, version: String, className: String, jsonArray: com.google.gson.JsonArray): Any? {
+    private fun populatePlugin(pluginClass: Class<*>, version: String, className: String, jarName: String, jsonArray: com.google.gson.JsonArray): Any? {
         val instance = instantiateApi(pluginClass) ?: return null
         
         if (instance is com.lagradost.cloudstream3.plugins.Plugin) {
@@ -166,7 +166,7 @@ object CloudStreamExtensionLoader {
             val newApis = postApis.filter { it !in preApis }
             if (newApis.isNotEmpty()) {
                 System.err.println("  [CS] Plugin $className registered ${newApis.size} API(s)")
-                newApis.forEach { addApiToJson(it, version, it.javaClass.name, jsonArray) }
+                newApis.forEach { addApiToJson(it, version, it.javaClass.name, jarName, jsonArray) }
                 return instance
             } else {
                 System.err.println("  [CS] Plugin $className registered 0 APIs after load()")
@@ -176,14 +176,14 @@ object CloudStreamExtensionLoader {
         if (isMainApiClass(pluginClass)) {
             val api = instance as? MainAPI
             if (api != null) {
-                addApiToJson(api, version, className, jsonArray)
+                addApiToJson(api, version, className, jarName, jsonArray)
                 return instance
             }
         }
         return null
     }
 
-    private fun addApiToJson(apiInstance: MainAPI, version: String, className: String, jsonArray: com.google.gson.JsonArray) {
+    private fun addApiToJson(apiInstance: MainAPI, version: String, className: String, jarName: String, jsonArray: com.google.gson.JsonArray) {
         val idStr = "cs_" + apiInstance.name.replace(Regex("[^a-zA-Z0-9]"), "").lowercase()
         
         synchronized(jsonArray) {
@@ -201,6 +201,8 @@ object CloudStreamExtensionLoader {
                 addProperty("version", version)
                 addProperty("pkgName", "cloudstream.plugin")
                 addProperty("className", className)
+                addProperty("jarName", jarName)
+                addProperty("hasSettings", true)
                 addProperty("itemType", 1)
                 addProperty("hasUpdate", false)
                 addProperty("isObsolete", false)
@@ -239,7 +241,7 @@ object CloudStreamExtensionLoader {
                     System.err.println("  [CS] Candidate API class: $className")
                     val apiInstance = instantiateApi(clazz) as? MainAPI
                     if (apiInstance != null) {
-                        addApiToJson(apiInstance, version, className, jsonArray)
+                        addApiToJson(apiInstance, version, className, jar.nameWithoutExtension, jsonArray)
                     } else {
                         System.err.println("    [CS] Could not instantiate $className (not a MainAPI or instantiation failed)")
                     }

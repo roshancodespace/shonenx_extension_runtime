@@ -212,8 +212,13 @@ class CloudStreamEngine extends ExtensionEngine {
 
     final available = await _repoStore!.loadCachedCatalog();
     final installedMeta = await _repoStore!.loadCachedCatalog('installed_meta');
+    final metaByJar = <String, ExtensionSource>{};
     final availByKey = <String, ExtensionSource>{};
-    void indexSource(ExtensionSource s) {
+    void indexSource(ExtensionSource s, {bool isMeta = false}) {
+      final jarName = s.metadata['jarName']?.toString().toLowerCase();
+      if (isMeta && jarName != null && jarName.isNotEmpty) {
+        metaByJar[jarName] = s;
+      }
       final rawId = s.id.toLowerCase();
       availByKey[rawId] = s;
       availByKey[rawId.replaceFirst(RegExp(r'^cs_'), '')] = s;
@@ -221,17 +226,13 @@ class CloudStreamEngine extends ExtensionEngine {
       if (internal != null && internal.isNotEmpty) {
         availByKey[internal] = s;
       }
-      final normName = s.name.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toLowerCase();
-      if (normName.isNotEmpty) {
-        availByKey[normName] = s;
-      }
     }
 
     for (final s in available) {
       indexSource(s);
     }
     for (final s in installedMeta) {
-      indexSource(s);
+      indexSource(s, isMeta: true);
     }
 
     final list = TachiyomiModelMapper.decodeList(raw);
@@ -240,20 +241,25 @@ class CloudStreamEngine extends ExtensionEngine {
       final map = Map<String, dynamic>.from(item);
       final rawId = (map['id'] ?? map['apiName'] ?? '').toString();
       final strippedId = rawId.toLowerCase().replaceFirst(RegExp(r'^cs_'), '');
+      final jarName = map['jarName']?.toString() ?? '';
       final rawName = (map['name'] ?? '').toString();
-      final normName = rawName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toLowerCase();
       final internalName = (map['internalName'] ?? rawName).toString();
 
-      final avail = availByKey[rawId.toLowerCase()] ??
+      final meta = jarName.isNotEmpty ? metaByJar[jarName.toLowerCase()] : null;
+      final avail = availByKey[meta?.id.toLowerCase() ?? ''] ??
+          availByKey[jarName.toLowerCase()] ??
+          availByKey[rawId.toLowerCase()] ??
           availByKey[strippedId] ??
-          availByKey[internalName.toLowerCase()] ??
-          availByKey[normName];
+          availByKey[internalName.toLowerCase()];
+      final resolvedMeta = avail ?? meta;
 
-      final idStr = (map['id'] ?? avail?.id ?? internalName).toString().toLowerCase();
+      final idStr = (map['id'] ?? resolvedMeta?.id ?? internalName).toString().toLowerCase();
       final savedBaseUrl = await _ctx.storage.getString('cs_pref_${idStr}_base_url');
       final baseUrl = (savedBaseUrl != null && savedBaseUrl.trim().isNotEmpty)
           ? savedBaseUrl.trim()
-          : (map['mainUrl']?.toString() ?? map['baseUrl']?.toString() ?? avail?.baseUrl);
+          : (map['mainUrl']?.toString() ??
+              map['baseUrl']?.toString() ??
+              resolvedMeta?.baseUrl);
 
       if (savedBaseUrl != null && savedBaseUrl.trim().isNotEmpty) {
         unawaited(
@@ -264,23 +270,31 @@ class CloudStreamEngine extends ExtensionEngine {
         );
       }
 
-      final version = map['version']?.toString() ?? avail?.version ?? '1.0.0';
+      final version = map['version']?.toString() ?? resolvedMeta?.version ?? '1.0.0';
       results.add(
         ExtensionSource(
           id: idStr,
           engineId: id,
-          name: rawName.isNotEmpty ? rawName : (avail?.name ?? internalName),
+          name: rawName.isNotEmpty ? rawName : (resolvedMeta?.name ?? internalName),
           mediaType: MediaType.anime,
-          lang: map['language']?.toString() ?? map['lang']?.toString() ?? avail?.lang ?? 'all',
+          lang: map['language']?.toString() ??
+              map['lang']?.toString() ??
+              resolvedMeta?.lang ??
+              'all',
           version: version,
           latestVersion: avail?.version,
           baseUrl: baseUrl,
-          iconUrl: map['iconUrl']?.toString() ?? avail?.iconUrl,
-          repoUrl: avail?.repoUrl,
+          iconUrl: map['iconUrl']?.toString() ?? resolvedMeta?.iconUrl,
+          repoUrl: resolvedMeta?.repoUrl,
           isInstalled: true,
           hasUpdate: avail != null && isNewerVersion(avail.version, version),
           metadata: {
-            'internalName': avail?.id ?? (internalName.isNotEmpty ? internalName : strippedId),
+            if (jarName.isNotEmpty) 'jarName': jarName,
+            if (resolvedMeta != null) 'sourceId': resolvedMeta.id,
+            'internalName':
+                resolvedMeta?.metadata['internalName'] ??
+                resolvedMeta?.id ??
+                (internalName.isNotEmpty ? internalName : strippedId),
             'hasSettings': true,
           },
         ),
@@ -325,10 +339,17 @@ class CloudStreamEngine extends ExtensionEngine {
     });
 
     final existingMeta = await _repoStore!.loadCachedCatalog('installed_meta');
+    final savedSource = source.copyWith(
+      isInstalled: true,
+      metadata: {
+        ...source.metadata,
+        'jarName': safeName,
+      },
+    );
     await _repoStore!.saveCachedCatalog(
       [
         ...existingMeta.where((s) => s.id != source.id),
-        source.copyWith(isInstalled: true),
+        savedSource,
       ],
       'installed_meta',
     );
@@ -336,8 +357,10 @@ class CloudStreamEngine extends ExtensionEngine {
 
   @override
   Future<void> uninstall(ExtensionSource source) async {
-    final safeName = (source.metadata['internalName'] ?? source.id)
-        .toString()
+    final jarKey = source.metadata['jarName']?.toString();
+    final safeName = (jarKey != null && jarKey.isNotEmpty
+            ? jarKey
+            : (source.metadata['internalName'] ?? source.id).toString())
         .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
     for (final ext in const ['cs3', 'jar']) {
       final file = File(p.join(_extDir!.path, '$safeName.$ext'));
@@ -348,7 +371,10 @@ class CloudStreamEngine extends ExtensionEngine {
     final existingMeta = await _repoStore!.loadCachedCatalog('installed_meta');
     await _repoStore!.saveCachedCatalog(
       existingMeta
-          .where((s) => s.id != source.id && 'cs_${s.id}' != source.id)
+          .where((s) =>
+              s.id != source.id &&
+              'cs_${s.id}' != source.id &&
+              s.metadata['jarName']?.toString() != jarKey)
           .toList(),
       'installed_meta',
     );
