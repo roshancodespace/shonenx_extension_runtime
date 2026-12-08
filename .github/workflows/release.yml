@@ -123,12 +123,12 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
           JAR_PATH="$(find dist -maxdepth 2 -name '*.jar' | head -n 1)"
-          if [ -n "$JAR_PATH" ]; then
+          if [ -n "$JAR_PATH" ] && [ "$JAR_PATH" != "dist/extension_desktop_runtime.jar" ]; then
             cp "$JAR_PATH" dist/extension_desktop_runtime.jar
           fi
 
           APK_PATH="$(find dist/apk -name '*.apk' | head -n 1)"
-          if [ -n "$APK_PATH" ]; then
+          if [ -n "$APK_PATH" ] && [ "$APK_PATH" != "dist/extension_runtime_host.apk" ]; then
             cp "$APK_PATH" dist/extension_runtime_host.apk
           fi
 
