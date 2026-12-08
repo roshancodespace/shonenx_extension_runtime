@@ -127,7 +127,7 @@ object KotatsuExtensionLoader {
             val bridgeName = "org.skepsun.kototoro.parsers.BridgeContentLoaderContext"
             val bridgeInternal = "org/skepsun/kototoro/parsers/BridgeContentLoaderContext"
             val superInternal = "org/skepsun/kototoro/parsers/ContentLoaderContext"
-            val loaderInternal = "com/anymex/desktop/kotatsu/KotatsuExtensionLoader"
+            val loaderInternal = KotatsuExtensionLoader::class.java.name.replace('.', '/')
 
             val cw = org.objectweb.asm.ClassWriter(
                 org.objectweb.asm.ClassWriter.COMPUTE_FRAMES or org.objectweb.asm.ClassWriter.COMPUTE_MAXS
