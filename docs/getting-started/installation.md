@@ -49,16 +49,32 @@ final framework = await ExtensionFramework.initialize(
   ),
 );
 
-// 2. Configure & provision the JVM runtime (Android, iOS, and Desktop)
-final jvm = framework.runtimes.find('jvm');
-if (jvm != null && jvm.supportedPlatforms.contains(HostPlatform.current)) {
-  if (!await jvm.isAvailable()) {
-    await jvm.provision(
-      onProgress: (p) => print('${p.stage}: ${p.progress}'),
-    );
-  }
-  await jvm.initialize();
+// 2. Configure bridge artifact URLs & provision the JVM runtime
+final defaultJvm = framework.runtimes.find('jvm');
+if (defaultJvm is JvmRuntimeProvider && defaultJvm.bridgeArtifact == null) {
+  framework.runtimes.register(
+    JvmRuntimeProvider(
+      rootDirectory: framework.rootDirectory,
+      httpClient: defaultJvm.httpClient,
+      logger: framework.logger,
+      bridgeArtifact: const JvmBridgeArtifact(
+        version: '0.1.1',
+        desktopJarUrl:
+            'https://github.com/roshancodespace/shonenx_extension_runtime/releases/latest/download/extension_desktop_runtime.jar',
+        androidApkUrl:
+            'https://github.com/roshancodespace/shonenx_extension_runtime/releases/latest/download/extension_runtime_host.apk',
+      ),
+    ),
+  );
 }
+
+final jvm = framework.runtimes.require('jvm');
+if (!await jvm.isAvailable()) {
+  await jvm.provision(
+    onProgress: (p) => print('${p.stage}: ${p.progress}'),
+  );
+}
+await jvm.initialize();
 
 // 3. Add a repository, fetch available extensions, and install one
 final aniyomi = framework.engines.require('aniyomi');
