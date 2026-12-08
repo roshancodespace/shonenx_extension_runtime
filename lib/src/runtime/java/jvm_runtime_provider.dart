@@ -149,6 +149,8 @@ class JvmRuntimeProvider extends RuntimeProvider {
   @override
   Future<void> provision({
     bool force = false,
+    bool forceJre = false,
+    JvmBridgeArtifact? artifactOverride,
     void Function(RuntimeProvisionProgress progress)? onProgress,
   }) async {
     if (!supportedPlatforms.contains(HostPlatform.current)) {
@@ -167,14 +169,14 @@ class JvmRuntimeProvider extends RuntimeProvider {
 
       if (HostPlatform.current.isDesktop) {
         await _jreProvisioner.ensureJavaExecutable(
-          force: force,
+          force: forceJre,
           onProgress: onProgress,
         );
       }
 
       final existingBridge = await findBridgeArtifact();
-      if (force || existingBridge == null) {
-        final artifact = bridgeArtifact;
+      if (force || artifactOverride != null || existingBridge == null) {
+        final artifact = artifactOverride ?? bridgeArtifact;
         if (artifact == null) {
           throw RuntimeUnavailableException(
             id,
