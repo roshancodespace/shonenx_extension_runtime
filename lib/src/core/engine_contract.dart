@@ -1,0 +1,146 @@
+import 'dart:typed_data';
+
+import '../models/extension_source.dart';
+import '../models/media_models.dart';
+import '../models/media_type.dart';
+import 'cancellation.dart';
+import 'engine_context.dart';
+
+/// Contract implemented by every extension ecosystem (e.g. Aniyomi, Mihon, Kotatsu, CloudStream).
+///
+/// An engine owns its repository format, extension discovery, installation,
+/// metadata parsing, runtime integration, and execution mapping.
+abstract class ExtensionEngine {
+  /// Unique engine identifier (e.g. `'aniyomi'`, `'mihon'`, `'kotatsu'`, `'cloudstream'`).
+  String get id;
+
+  /// Human-readable name for UI display.
+  String get displayName;
+
+  /// Optional icon URL.
+  String? get iconUrl => null;
+
+  /// Media types supported by this engine.
+  Set<MediaType> get supportedMediaTypes;
+
+  /// Host platforms supported by this engine.
+  Set<HostPlatform> get supportedPlatforms;
+
+  /// Optional [RuntimeProvider.id] required by this engine (e.g. `'jvm'`), or `null` if pure Dart.
+  String? get requiredRuntimeId => null;
+
+  /// Whether this engine supports the current [HostPlatform].
+  bool get isSupportedOnCurrentPlatform =>
+      supportedPlatforms.contains(HostPlatform.current);
+
+  /// Initializes the engine with shared framework [context].
+  Future<void> initialize(EngineContext context);
+
+  /// Lists repositories configured for this engine.
+  Future<List<ExtensionRepository>> getRepositories();
+
+  /// Adds a repository URL for this engine.
+  Future<ExtensionRepository> addRepository(
+    String url, {
+    String? name,
+    Set<MediaType>? mediaTypes,
+  });
+
+  /// Removes a previously added repository URL.
+  Future<void> removeRepository(String url);
+
+  /// Fetches available extensions from configured repositories.
+  Future<List<ExtensionSource>> fetchAvailable({
+    MediaType? mediaType,
+    bool forceRefresh = false,
+  });
+
+  /// Fetches locally installed extensions for this engine.
+  Future<List<ExtensionSource>> fetchInstalled({MediaType? mediaType});
+
+  /// Installs an extension from [source].
+  Future<void> install(
+    ExtensionSource source, {
+    void Function(double progress)? onProgress,
+  });
+
+  /// Uninstalls a previously installed [source].
+  Future<void> uninstall(ExtensionSource source);
+
+  /// Updates an installed [source] to its latest available version.
+  Future<void> update(
+    ExtensionSource source, {
+    void Function(double progress)? onProgress,
+  }) =>
+      install(source, onProgress: onProgress);
+
+  /// Opens an execution session for an installed [source].
+  ExtensionSession openSession(ExtensionSource source);
+
+  /// Releases engine-specific resources.
+  Future<void> dispose();
+}
+
+/// Execution session bound to a single installed [ExtensionSource].
+abstract class ExtensionSession {
+  ExtensionSource get source;
+
+  Future<MediaPage> getPopular(
+    int page, {
+    CancellationToken? cancellationToken,
+  });
+
+  Future<MediaPage> getLatest(
+    int page, {
+    CancellationToken? cancellationToken,
+  });
+
+  Future<MediaPage> search(
+    String query,
+    int page, {
+    List<dynamic> filters = const [],
+    CancellationToken? cancellationToken,
+  });
+
+  Future<MediaDetail> getDetail(
+    MediaItem item, {
+    CancellationToken? cancellationToken,
+  });
+
+  /// Fetches chapter page images for manga sources.
+  Future<List<PageImage>> getPageList(
+    MediaEpisode episode, {
+    CancellationToken? cancellationToken,
+  }) async =>
+      const [];
+
+  /// Fetches playable video streams for anime/video sources.
+  Future<List<VideoStream>> getVideoList(
+    MediaEpisode episode, {
+    CancellationToken? cancellationToken,
+  }) async =>
+      const [];
+
+  /// Optional incremental stream of video links as extractors resolve.
+  Stream<VideoStream>? getVideoStream(
+    MediaEpisode episode, {
+    CancellationToken? cancellationToken,
+  }) =>
+      null;
+
+  /// Returns raw filter definitions supported by this source.
+  Future<List<dynamic>> getFilterList() async => const [];
+
+  /// Returns user-configurable preferences for this source.
+  Future<List<SourcePreference>> getPreferences() async => const [];
+
+  /// Updates a preference value for this source.
+  Future<bool> setPreference(SourcePreference preference, dynamic value) async =>
+      false;
+
+  /// Fetches image bytes through the engine's network/auth stack if supported.
+  Future<Uint8List?> getImageBytes(String url) async => null;
+
+  /// Releases session-specific resources, if any.
+  Future<void> dispose() async {}
+}

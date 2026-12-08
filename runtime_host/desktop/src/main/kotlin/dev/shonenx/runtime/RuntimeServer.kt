@@ -1,0 +1,377 @@
+package dev.shonenx.runtime
+
+import com.anymex.desktop.AniyomiSourceMethods
+import com.anymex.desktop.ApkConverter
+import com.anymex.desktop.DesktopExtensionLoader
+import com.anymex.desktop.cloudstream.CloudStreamExtensionLoader
+import java.io.File
+import com.anymex.desktop.kotatsu.KotatsuExtensionLoader
+import com.google.gson.Gson
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
+import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.RequestTag
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import java.io.PrintStream
+import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
+
+/** Handler signature for modular runtime RPC methods. */
+fun interface MethodHandler {
+    suspend fun handle(args: JsonObject, emit: (Any?) -> Unit): Any?
+}
+
+/** Modular router mapping RPC method names to engine/network handlers. */
+class MethodRouter {
+    private val handlers = ConcurrentHashMap<String, MethodHandler>()
+
+    fun register(method: String, handler: MethodHandler) {
+        handlers[method] = handler
+    }
+
+    fun resolve(method: String): MethodHandler? = handlers[method]
+}
+
+private fun JsonObject.str(key: String, default: String = ""): String =
+    get(key)?.let { if (it.isJsonPrimitive) it.asString else default } ?: default
+
+private fun JsonObject.int(key: String, default: Int = 0): Int =
+    get(key)?.let { if (it.isJsonPrimitive && it.asJsonPrimitive.isNumber) it.asInt else default } ?: default
+
+private fun JsonObject.bool(key: String, default: Boolean = false): Boolean =
+    get(key)?.let { if (it.isJsonPrimitive && it.asJsonPrimitive.isBoolean) it.asBoolean else default } ?: default
+
+private fun registerDefaultHandlers(router: MethodRouter) {
+    // --- Aniyomi & Mihon/Tachiyomi ---
+    router.register("loadExtensions") { args, _ ->
+        val path = if (args.has("folderPath")) args.str("folderPath") else args.str("path")
+        val dir = File(path)
+        if (dir.isDirectory) {
+            dir.listFiles { f -> f.isFile && f.extension.equals("apk", ignoreCase = true) }
+                ?.forEach { apk ->
+                    val jar = File(dir, "${apk.nameWithoutExtension}.jar")
+                    if (!jar.exists() || apk.lastModified() > jar.lastModified()) {
+                        try {
+                            ApkConverter.convertApkToJar(apk.absolutePath, jar.absolutePath)
+                        } catch (t: Throwable) {
+                            System.err.println("[RuntimeServer] APK conversion failed for ${apk.name}: ${t.message}")
+                        }
+                    }
+                }
+        }
+        AniyomiSourceMethods.loadExtensions(path)
+    }
+    router.register("getPopular") { args, _ ->
+        AniyomiSourceMethods.fetchPopular(args.str("sourceId"), args.int("page", 1), args.bool("isAnime", true))
+    }
+    router.register("getLatestUpdates") { args, _ ->
+        AniyomiSourceMethods.fetchLatestUpdates(args.str("sourceId"), args.int("page", 1), args.bool("isAnime", true))
+    }
+    router.register("search") { args, _ ->
+        AniyomiSourceMethods.search(
+            args.str("sourceId"),
+            args.str("query"),
+            args.int("page", 1),
+            args.bool("isAnime", true),
+            args.getAsJsonArray("filters"),
+        )
+    }
+    router.register("getDetail") { args, _ ->
+        val media = args.getAsJsonObject("media") ?: JsonObject()
+        AniyomiSourceMethods.fetchDetails(
+            args.str("sourceId"),
+            media.str("url"),
+            media.str("title"),
+            media.str("thumbnail_url"),
+            args.bool("isAnime", true),
+            media.str("description"),
+        )
+    }
+    router.register("getVideoList") { args, _ ->
+        val ep = args.getAsJsonObject("episode") ?: JsonObject()
+        AniyomiSourceMethods.fetchVideoList(args.str("sourceId"), ep.str("url"), ep.str("name"))
+    }
+    router.register("aniyomiGetVideoListStream") { args, emit ->
+        val ep = args.getAsJsonObject("episode") ?: JsonObject()
+        val videos = AniyomiSourceMethods.fetchVideoList(args.str("sourceId"), ep.str("url"), ep.str("name"))
+        if (videos is List<*>) {
+            videos.forEach { emit(it) }
+        }
+        "completed"
+    }
+    router.register("getPageList") { args, _ ->
+        val ep = args.getAsJsonObject("episode") ?: JsonObject()
+        AniyomiSourceMethods.fetchPageList(args.str("sourceId"), ep.str("url"), ep.str("name"))
+    }
+    router.register("getFilterList") { args, _ ->
+        AniyomiSourceMethods.getFilterList(args.str("sourceId"), args.bool("isAnime", true))
+    }
+    router.register("getPreference") { args, _ ->
+        DesktopExtensionLoader.executeMethod("getPreference", args, null)
+    }
+    router.register("setPreference") { args, _ ->
+        DesktopExtensionLoader.executeMethod("setPreference", args, null)
+    }
+    router.register("getImageBytes") { args, _ ->
+        DesktopExtensionLoader.executeMethod("getImageBytes", args, null)
+    }
+
+    // --- Kotatsu ---
+    router.register("kotatsuLoadExtensions") { args, _ ->
+        KotatsuExtensionLoader.loadExtensions(args.str("folderPath"))
+    }
+    router.register("kotatsuGetPopular") { args, _ ->
+        KotatsuExtensionLoader.getPopular(args.str("sourceId"), args.int("page", 1))
+    }
+    router.register("kotatsuGetLatestUpdates") { args, _ ->
+        KotatsuExtensionLoader.getLatestUpdates(args.str("sourceId"), args.int("page", 1))
+    }
+    router.register("kotatsuSearch") { args, _ ->
+        KotatsuExtensionLoader.search(args.str("sourceId"), args.str("query"), args.int("page", 1))
+    }
+    router.register("kotatsuGetDetail") { args, _ ->
+        KotatsuExtensionLoader.getDetails(
+            args.str("sourceId"),
+            args.str("url"),
+            args.str("title"),
+            args.str("cover"),
+        )
+    }
+    router.register("kotatsuGetPageList") { args, _ ->
+        KotatsuExtensionLoader.getPageList(args.str("sourceId"), args.str("url"), args.str("name"))
+    }
+    router.register("kotatsuGetImageBytes") { args, _ ->
+        DesktopExtensionLoader.executeMethod("kotatsuGetImageBytes", args, null)
+    }
+
+    // --- CloudStream ---
+    fun convertPendingCs3InDir(dir: File) {
+        if (!dir.isDirectory) return
+        dir.listFiles { f -> f.isFile && f.extension.equals("cs3", ignoreCase = true) }
+            ?.forEach { cs3 ->
+                val jar = File(dir, "${cs3.nameWithoutExtension}.jar")
+                if (!jar.exists() || cs3.lastModified() > jar.lastModified()) {
+                    try {
+                        ApkConverter.convertCs3ToJar(cs3.absolutePath, jar.absolutePath)
+                    } catch (t: Throwable) {
+                        System.err.println("[RuntimeServer] CS3 conversion failed for ${cs3.name}: ${t.message}")
+                    }
+                }
+            }
+    }
+
+    router.register("csLoadPlugin") { args, _ ->
+        val folder = args.str("folderPath").ifEmpty {
+            File(args.str("path")).parent ?: ""
+        }
+        if (folder.isNotEmpty()) {
+            convertPendingCs3InDir(File(folder))
+        }
+        CloudStreamExtensionLoader.loadExtensions(folder)
+    }
+    router.register("csGetInstalledPlugins") { args, _ ->
+        val folder = args.str("folderPath")
+        convertPendingCs3InDir(File(folder))
+        CloudStreamExtensionLoader.loadExtensions(folder)
+    }
+    router.register("csGetPopular") { _, _ ->
+        mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+    }
+    router.register("csGetLatestUpdates") { _, _ ->
+        mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+    }
+    router.register("csSearch") { args, _ ->
+        CloudStreamExtensionLoader.search(args.str("apiName"), args.str("query"), args.int("page", 1))
+    }
+    router.register("csGetDetail") { args, _ ->
+        CloudStreamExtensionLoader.fetchDetails(args.str("apiName"), args.str("url"))
+    }
+    router.register("csGetVideoList") { args, _ ->
+        CloudStreamExtensionLoader.fetchVideoList(args.str("apiName"), args.str("url"))
+    }
+    router.register("csGetVideoListStream") { args, emit ->
+        CloudStreamExtensionLoader.fetchVideoListStream(args.str("apiName"), args.str("url")) { linkJson ->
+            emit(linkJson)
+        }
+        "completed"
+    }
+
+    // --- Network / Session ---
+    router.register("setCookies") { args, _ ->
+        val url = args.str("url")
+        val cookieString = args.str("cookieString")
+        if (url.isNotBlank() && cookieString.isNotBlank()) {
+            val host = URI(url).host
+            val network = Injekt.get<NetworkHelper>()
+            network.cookieJar.saveFromResponse(
+                okhttp3.HttpUrl.Builder().scheme("https").host(host).build(),
+                cookieString.split(";").mapNotNull {
+                    okhttp3.Cookie.parse(
+                        okhttp3.HttpUrl.Builder().scheme("https").host(host).build(),
+                        it.trim(),
+                    )
+                },
+            )
+        }
+        true
+    }
+    router.register("setUserAgent") { args, _ ->
+        DesktopExtensionLoader.executeMethod("setUserAgent", args, null)
+    }
+    router.register("clearCookies") { args, _ ->
+        DesktopExtensionLoader.executeMethod("clearCookies", args, null)
+    }
+    router.register("setDns") { args, _ ->
+        DesktopExtensionLoader.executeMethod("setDns", args, null)
+    }
+}
+
+fun main() = runBlocking {
+    val reader = System.`in`.bufferedReader(Charsets.UTF_8)
+    val cleanOut = PrintStream(System.out, true, "UTF-8")
+    System.setOut(PrintStream(System.err, true, "UTF-8"))
+
+    val gson = Gson()
+    val router = MethodRouter().also(::registerDefaultHandlers)
+    val activeJobs = ConcurrentHashMap<String, Job>()
+    val tokenToReqId = ConcurrentHashMap<String, String>()
+    val outLock = Any()
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun writeJson(obj: JsonObject) {
+        synchronized(outLock) {
+            cleanOut.println(gson.toJson(obj))
+            cleanOut.flush()
+        }
+    }
+
+    fun toJsonElement(value: Any?): JsonElement = when (value) {
+        null -> com.google.gson.JsonNull.INSTANCE
+        is JsonElement -> value
+        is String -> try { gson.fromJson(value, JsonElement::class.java) } catch (_: Exception) { JsonPrimitive(value) }
+        else -> gson.toJsonTree(value)
+    }
+
+    System.err.println("Sidecar Process Started")
+    System.err.flush()
+
+    while (true) {
+        val line = try { reader.readLine() } catch (_: Exception) { null } ?: break
+        if (line.isBlank()) continue
+
+        scope.launch {
+            var reqId: String? = null
+            try {
+                val req = gson.fromJson(line, JsonObject::class.java)
+                reqId = req.get("id")?.let { if (it.isJsonPrimitive) it.asString else null }
+                val method = req.get("method")?.let { if (it.isJsonPrimitive) it.asString else null }
+                val args = req.getAsJsonObject("args") ?: JsonObject()
+
+                if (method == null) {
+                    if (reqId != null) {
+                        writeJson(JsonObject().apply {
+                            addProperty("id", reqId)
+                            addProperty("success", false)
+                            addProperty("error", "Missing method")
+                        })
+                    }
+                    return@launch
+                }
+
+                if (method == "cancelRequest" || method == "cancel") {
+                    val token = args.str("token").ifEmpty { args.str("id") }
+                    val targetId = tokenToReqId.remove(token) ?: token
+                    activeJobs.remove(targetId)?.cancel()
+                    try {
+                        val client = Injekt.get<OkHttpClient>()
+                        (client.dispatcher.queuedCalls() + client.dispatcher.runningCalls())
+                            .filter { it.request().tag(String::class.java) == targetId }
+                            .forEach { it.cancel() }
+                    } catch (_: Throwable) {}
+                    if (reqId != null) {
+                        writeJson(JsonObject().apply {
+                            addProperty("id", reqId)
+                            addProperty("success", true)
+                            addProperty("data", true)
+                        })
+                    }
+                    return@launch
+                }
+
+                val handler = router.resolve(method)
+                if (handler == null) {
+                    if (reqId != null) {
+                        writeJson(JsonObject().apply {
+                            addProperty("id", reqId)
+                            addProperty("success", false)
+                            addProperty("error", "Unknown method: $method")
+                        })
+                    }
+                    return@launch
+                }
+
+                if (reqId != null) {
+                    activeJobs[reqId] = coroutineContext[Job]!!
+                    val token = args.str("token")
+                    if (token.isNotEmpty()) tokenToReqId[token] = reqId
+                }
+
+                val ioContext = if (reqId != null) {
+                    Dispatchers.IO + RequestTag.threadLocalId.asContextElement(reqId)
+                } else {
+                    Dispatchers.IO
+                }
+
+                val result = withContext(ioContext) {
+                    handler.handle(args) { eventData ->
+                        if (reqId != null) {
+                            writeJson(JsonObject().apply {
+                                addProperty("id", reqId)
+                                add("event", toJsonElement(eventData))
+                            })
+                        }
+                    }
+                }
+
+                if (reqId != null) {
+                    activeJobs.remove(reqId)
+                    if (result == "completed") {
+                        writeJson(JsonObject().apply {
+                            addProperty("id", reqId)
+                            addProperty("done", true)
+                        })
+                    } else {
+                        writeJson(JsonObject().apply {
+                            addProperty("id", reqId)
+                            addProperty("success", true)
+                            add("data", toJsonElement(result))
+                        })
+                    }
+                }
+            } catch (_: CancellationException) {
+                if (reqId != null) activeJobs.remove(reqId)
+            } catch (t: Throwable) {
+                if (reqId != null) {
+                    activeJobs.remove(reqId)
+                    writeJson(JsonObject().apply {
+                        addProperty("id", reqId)
+                        addProperty("success", false)
+                        addProperty("error", t.message ?: t.javaClass.simpleName)
+                    })
+                }
+            }
+        }
+    }
+}

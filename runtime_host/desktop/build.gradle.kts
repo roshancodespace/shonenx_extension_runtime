@@ -1,0 +1,88 @@
+plugins {
+    id("org.jetbrains.kotlin.jvm") version "2.1.0"
+    id("org.jetbrains.kotlin.plugin.serialization") version "2.1.0"
+}
+
+allprojects {
+    repositories {
+        mavenCentral()
+        google()
+        maven { url = uri("https://jitpack.io") }
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+sourceSets {
+    main {
+        java {
+            setSrcDirs(listOf("src/main/java"))
+        }
+        kotlin {
+            setSrcDirs(listOf("src/main/kotlin", "src/main/java"))
+        }
+    }
+}
+
+dependencies {
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation("uy.kohesive.injekt:injekt-core:1.16.1")
+    implementation("org.jsoup:jsoup:1.21.1")
+    implementation("com.github.Blatzar:NiceHttp:0.4.16")
+    implementation("com.ibm.icu:icu4j:78.2")
+
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.15.2")
+    implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.15.2")
+    implementation("org.ow2.asm:asm:9.7")
+    implementation("org.ow2.asm:asm-commons:9.7")
+    implementation("org.ow2.asm:asm-tree:9.7")
+    implementation("org.ow2.asm:asm-util:9.7")
+
+    implementation("de.femtopedia.dex2jar:dex-translator:2.4.34")
+    implementation("de.femtopedia.dex2jar:dex-tools:2.4.34")
+    implementation("net.dongliu:apk-parser:2.6.10")
+    implementation("me.xdrop:fuzzywuzzy:1.4.0")
+
+    implementation("com.squareup.okhttp3:okhttp:5.3.2")
+    implementation("com.squareup.okhttp3:logging-interceptor:5.3.2")
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.3.2")
+    implementation("com.squareup.okhttp3:okhttp-brotli:5.3.2")
+    implementation("com.squareup.okhttp3:okhttp-zstd:5.3.2")
+    implementation("com.squareup.okio:okio:3.8.0")
+
+    implementation("io.reactivex:rxjava:1.3.8")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.24.4")
+    implementation("org.mozilla:rhino:1.7.15")
+    implementation("com.google.code.gson:gson:2.11.0")
+    implementation("com.uwetrottmann.tmdb2:tmdb-java:2.10.0")
+    implementation("com.squareup.retrofit2:retrofit:2.11.0")
+    implementation("com.squareup.retrofit2:converter-jackson:2.11.0")
+    implementation("org.jetbrains.kotlin:kotlin-reflect:2.1.0")
+    implementation("org.json:json:20240303")
+    implementation("androidx.collection:collection:1.4.4")
+    implementation(project(":kotatsu_ext"))
+}
+
+tasks.register<Jar>("buildRuntimeJar") {
+    archiveFileName.set("extension_desktop_runtime.jar")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes("Main-Class" to "dev.shonenx.runtime.RuntimeServerKt")
+    }
+    from(configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) })
+    with(tasks.jar.get())
+}
+
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.add("-Xcontext-receivers")
+    }
+}

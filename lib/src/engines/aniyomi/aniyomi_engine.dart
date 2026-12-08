@@ -1,0 +1,480 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+
+import '../../core/cancellation.dart';
+import '../../core/engine_context.dart';
+import '../../core/engine_contract.dart';
+import '../../core/errors.dart';
+import '../../models/extension_source.dart';
+import '../../models/media_models.dart';
+import '../../models/media_type.dart';
+import '../../runtime/contracts/runtime_provider.dart';
+import '../../services/download_service.dart';
+import '../../services/repository_store.dart';
+import '../../services/tachiyomi_model_mapper.dart';
+import '../../services/tachiyomi_repo_parser.dart';
+import '../../services/version_comparator.dart';
+
+/// Extension engine for **Aniyomi** anime and manga `.apk` extensions.
+class AniyomiEngine extends ExtensionEngine {
+  static const String engineId = 'aniyomi';
+
+  EngineContext? _context;
+  RepositoryStore? _repoStore;
+  Directory? _extDir;
+
+  @override
+  String get id => engineId;
+
+  @override
+  String get displayName => 'Aniyomi';
+
+  @override
+  String? get iconUrl => 'https://aniyomi.org/img/logo-128px.png';
+
+  @override
+  Set<MediaType> get supportedMediaTypes => const {
+        MediaType.anime,
+        MediaType.manga,
+      };
+
+  @override
+  Set<HostPlatform> get supportedPlatforms => const {
+        HostPlatform.android,
+        HostPlatform.windows,
+        HostPlatform.linux,
+        HostPlatform.macos,
+      };
+
+  @override
+  String? get requiredRuntimeId => 'jvm';
+
+  EngineContext get _ctx {
+    final c = _context;
+    if (c == null) {
+      throw const FrameworkLifecycleException('AniyomiEngine is not initialized');
+    }
+    return c;
+  }
+
+  @override
+  Future<void> initialize(EngineContext context) async {
+    _context = context;
+    _repoStore = RepositoryStore(context.storage, id);
+    _extDir = await context.directoryForEngine(id);
+  }
+
+  @override
+  Future<List<ExtensionRepository>> getRepositories() =>
+      _repoStore!.loadRepositories();
+
+  @override
+  Future<ExtensionRepository> addRepository(
+    String url, {
+    String? name,
+    Set<MediaType>? mediaTypes,
+  }) async {
+    final normalized = TachiyomiRepoParser.normalizeIndexUrl(url);
+    final repos = await getRepositories();
+    final repo = ExtensionRepository(
+      engineId: id,
+      url: normalized,
+      name: name,
+      mediaTypes: mediaTypes ?? supportedMediaTypes,
+    );
+    if (!repos.contains(repo)) {
+      await _repoStore!.saveRepositories([...repos, repo]);
+    }
+    return repo;
+  }
+
+  @override
+  Future<void> removeRepository(String url) async {
+    final normalized = TachiyomiRepoParser.normalizeIndexUrl(url);
+    final repos = await getRepositories();
+    final updated = repos.where((r) => r.url != normalized && r.url != url).toList();
+    await _repoStore!.saveRepositories(updated);
+  }
+
+  @override
+  Future<List<ExtensionSource>> fetchAvailable({
+    MediaType? mediaType,
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh) {
+      final cached = await _repoStore!.loadCachedCatalog();
+      if (cached.isNotEmpty) {
+        return _filterByMediaType(cached, mediaType);
+      }
+    }
+
+    final repos = await getRepositories();
+    if (repos.isEmpty) return const [];
+
+    final parser = TachiyomiRepoParser(_ctx.httpClient);
+    final all = <ExtensionSource>[];
+
+    for (final repo in repos) {
+      try {
+        final entries = await parser.fetchEntries(
+          repo.url,
+          prefixes: const {
+            'Aniyomi: ': MediaType.anime,
+            'Tachiyomi: ': MediaType.manga,
+          },
+          defaultMediaType: MediaType.anime,
+        );
+        for (final entry in entries) {
+          all.add(entry.toExtensionSource(engineId: id));
+        }
+      } catch (e) {
+        _ctx.logger.warning(id, 'Failed to fetch repo ${repo.url}: $e');
+      }
+    }
+
+    await _repoStore!.saveCachedCatalog(all);
+    return _filterByMediaType(all, mediaType);
+  }
+
+  @override
+  Future<List<ExtensionSource>> fetchInstalled({MediaType? mediaType}) async {
+    final transport = await _ctx.runtimes.acquireTransport('jvm');
+    final raw = await transport.invoke('loadExtensions', {
+      'folderPath': _extDir!.path,
+      'engine': id,
+    });
+
+    final available = await _repoStore!.loadCachedCatalog();
+    final availableByPkg = <String, ExtensionSource>{
+      for (final s in available)
+        if (s.metadata['pkgName'] is String) s.metadata['pkgName'] as String: s,
+    };
+
+    final list = TachiyomiModelMapper.decodeList(raw);
+    final installed = <ExtensionSource>[];
+
+    for (final item in list) {
+      if (item is! Map) continue;
+      final map = Map<String, dynamic>.from(item);
+      final type = map['type'] == 'anime' ? MediaType.anime : MediaType.manga;
+      final pkg = map['pkgName']?.toString() ?? '';
+      final version = map['version']?.toString() ?? '0.0.1';
+      final avail = availableByPkg[pkg];
+      final hasUpdate =
+          avail != null && isNewerVersion(avail.version, version);
+
+      installed.add(
+        ExtensionSource(
+          id: map['id']?.toString() ?? '',
+          engineId: id,
+          name: map['name']?.toString() ?? '',
+          mediaType: type,
+          lang: map['lang']?.toString() ?? 'all',
+          version: version,
+          latestVersion: avail?.version,
+          baseUrl: map['baseUrl']?.toString(),
+          iconUrl: map['iconUrl']?.toString() ?? avail?.iconUrl,
+          repoUrl: avail?.repoUrl,
+          isNsfw: map['isNsfw'] as bool? ?? false,
+          isInstalled: true,
+          hasUpdate: hasUpdate,
+          supportsPopular: map['supportsPopular'] as bool? ?? true,
+          supportsLatest: map['supportsLatest'] as bool? ?? true,
+          metadata: {
+            if (pkg.isNotEmpty) 'pkgName': pkg,
+            if (map['apkName'] != null) 'apkName': map['apkName'],
+          },
+        ),
+      );
+    }
+
+    return _filterByMediaType(installed, mediaType);
+  }
+
+  @override
+  Future<void> install(
+    ExtensionSource source, {
+    void Function(double progress)? onProgress,
+  }) async {
+    final url = source.packageUrl;
+    if (url == null || url.isEmpty) {
+      throw ExtensionInstallException('No packageUrl provided for ${source.name}');
+    }
+    final pkg = source.metadata['pkgName']?.toString() ?? source.id;
+    final destPath = p.join(_extDir!.path, '$pkg.apk');
+
+    final downloader = DownloadService(_ctx.httpClient);
+    await downloader.downloadFile(
+      url,
+      destPath,
+      onProgress: (received, total) {
+        if (onProgress != null && total != null && total > 0) {
+          onProgress(received / total);
+        }
+      },
+    );
+  }
+
+  @override
+  Future<void> uninstall(ExtensionSource source) async {
+    final pkg = source.metadata['pkgName']?.toString() ?? source.id;
+    for (final ext in const ['apk', 'jar']) {
+      final file = File(p.join(_extDir!.path, '$pkg.$ext'));
+      if (await file.exists()) {
+        await file.delete();
+      }
+    }
+  }
+
+  @override
+  ExtensionSession openSession(ExtensionSource source) =>
+      AniyomiSession(source: source, context: _ctx);
+
+  @override
+  Future<void> dispose() async {}
+
+  List<ExtensionSource> _filterByMediaType(
+    List<ExtensionSource> list,
+    MediaType? mediaType,
+  ) {
+    if (mediaType == null) return list;
+    return list.where((s) => s.mediaType == mediaType).toList();
+  }
+}
+
+/// Execution session for an installed Aniyomi anime or manga source.
+class AniyomiSession extends ExtensionSession {
+  @override
+  final ExtensionSource source;
+  final EngineContext _context;
+
+  AniyomiSession({
+    required this.source,
+    required EngineContext context,
+  }) : _context = context;
+
+  bool get isAnime => source.mediaType == MediaType.anime;
+
+  Future<RuntimeTransport> get _transport => _context.runtimes.acquireTransport('jvm');
+
+  @override
+  Future<MediaPage> getPopular(
+    int page, {
+    CancellationToken? cancellationToken,
+  }) async {
+    final transport = await _transport;
+    final res = await transport.invoke(
+      'getPopular',
+      {'sourceId': source.id, 'isAnime': isAnime, 'page': page},
+      cancellationToken: cancellationToken,
+    );
+    return TachiyomiModelMapper.parseMediaPage(res);
+  }
+
+  @override
+  Future<MediaPage> getLatest(
+    int page, {
+    CancellationToken? cancellationToken,
+  }) async {
+    final transport = await _transport;
+    final res = await transport.invoke(
+      'getLatestUpdates',
+      {'sourceId': source.id, 'isAnime': isAnime, 'page': page},
+      cancellationToken: cancellationToken,
+    );
+    return TachiyomiModelMapper.parseMediaPage(res);
+  }
+
+  @override
+  Future<MediaPage> search(
+    String query,
+    int page, {
+    List<dynamic> filters = const [],
+    CancellationToken? cancellationToken,
+  }) async {
+    final transport = await _transport;
+    final res = await transport.invoke(
+      'search',
+      {
+        'sourceId': source.id,
+        'isAnime': isAnime,
+        'query': query,
+        'page': page,
+        'filters': filters,
+      },
+      cancellationToken: cancellationToken,
+    );
+    return TachiyomiModelMapper.parseMediaPage(res);
+  }
+
+  @override
+  Future<MediaDetail> getDetail(
+    MediaItem item, {
+    CancellationToken? cancellationToken,
+  }) async {
+    final transport = await _transport;
+    final res = await transport.invoke(
+      'getDetail',
+      {
+        'sourceId': source.id,
+        'isAnime': isAnime,
+        'media': {
+          'title': item.title,
+          'url': TachiyomiModelMapper.sanitizeUrl(item.url, baseUrl: source.baseUrl),
+          'thumbnail_url': item.coverUrl,
+          'description': item.description,
+          'author': item.author,
+          'artist': item.artist,
+          'genre': item.genres,
+        },
+      },
+      cancellationToken: cancellationToken,
+    );
+    return TachiyomiModelMapper.parseMediaDetail(res);
+  }
+
+  @override
+  Future<List<PageImage>> getPageList(
+    MediaEpisode episode, {
+    CancellationToken? cancellationToken,
+  }) async {
+    if (isAnime) return const [];
+    final transport = await _transport;
+    final res = await transport.invoke(
+      'getPageList',
+      {
+        'sourceId': source.id,
+        'isAnime': false,
+        'episode': {
+          'name': episode.name,
+          'url': TachiyomiModelMapper.sanitizeUrl(episode.url, baseUrl: source.baseUrl),
+          'date_upload': episode.dateUpload,
+          'episode_number': episode.number,
+          'scanlator': episode.scanlator,
+        },
+      },
+      cancellationToken: cancellationToken,
+    );
+    return TachiyomiModelMapper.parsePageList(res);
+  }
+
+  @override
+  Future<List<VideoStream>> getVideoList(
+    MediaEpisode episode, {
+    CancellationToken? cancellationToken,
+  }) async {
+    if (!isAnime) return const [];
+    final transport = await _transport;
+    final res = await transport.invoke(
+      'getVideoList',
+      {
+        'sourceId': source.id,
+        'isAnime': true,
+        'episode': {
+          'name': episode.name,
+          'url': TachiyomiModelMapper.sanitizeUrl(episode.url, baseUrl: source.baseUrl),
+          'date_upload': episode.dateUpload,
+          'description': episode.description,
+          'episode_number': episode.number,
+          'scanlator': episode.scanlator,
+        },
+      },
+      cancellationToken: cancellationToken,
+    );
+    return TachiyomiModelMapper.parseVideoList(res);
+  }
+
+  @override
+  Stream<VideoStream>? getVideoStream(
+    MediaEpisode episode, {
+    CancellationToken? cancellationToken,
+  }) {
+    if (!isAnime) return null;
+    final controller = StreamController<VideoStream>();
+    () async {
+      try {
+        final transport = await _transport;
+        final stream = transport.invokeStream(
+          'aniyomiGetVideoListStream',
+          {
+            'sourceId': source.id,
+            'isAnime': true,
+            'episode': {
+              'name': episode.name,
+              'url': TachiyomiModelMapper.sanitizeUrl(episode.url, baseUrl: source.baseUrl),
+              'date_upload': episode.dateUpload,
+              'description': episode.description,
+              'episode_number': episode.number,
+              'scanlator': episode.scanlator,
+            },
+          },
+          cancellationToken: cancellationToken,
+        );
+        await for (final event in stream) {
+          if (event is Map) {
+            final video = TachiyomiModelMapper.parseVideoStream(
+              Map<String, dynamic>.from(event),
+            );
+            if (video.url.isNotEmpty) controller.add(video);
+          }
+        }
+      } catch (e, st) {
+        if (!controller.isClosed) controller.addError(e, st);
+      } finally {
+        if (!controller.isClosed) await controller.close();
+      }
+    }();
+    return controller.stream;
+  }
+
+  @override
+  Future<List<dynamic>> getFilterList() async {
+    final transport = await _transport;
+    final res = await transport.invoke(
+      'getFilterList',
+      {'sourceId': source.id, 'isAnime': isAnime},
+    );
+    return TachiyomiModelMapper.decodeList(res);
+  }
+
+  @override
+  Future<List<SourcePreference>> getPreferences() async {
+    final transport = await _transport;
+    final res = await transport.invoke(
+      'getPreference',
+      {'sourceId': source.id, 'isAnime': isAnime},
+    );
+    return TachiyomiModelMapper.parsePreferences(res);
+  }
+
+  @override
+  Future<bool> setPreference(SourcePreference preference, dynamic value) async {
+    final transport = await _transport;
+    final res = await transport.invoke(
+      'setPreference',
+      {
+        'sourceId': source.id,
+        'isAnime': isAnime,
+        'key': preference.key,
+        'value': value,
+      },
+    );
+    return res == true;
+  }
+
+  @override
+  Future<Uint8List?> getImageBytes(String url) async {
+    if (isAnime || url.isEmpty) return null;
+    final transport = await _transport;
+    final res = await transport.invoke(
+      'getImageBytes',
+      {'sourceId': source.id, 'isAnime': false, 'url': url},
+    );
+    if (res is Uint8List) return res;
+    if (res is List) return Uint8List.fromList(res.cast<int>());
+    return null;
+  }
+}

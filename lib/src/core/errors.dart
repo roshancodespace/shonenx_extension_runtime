@@ -1,0 +1,53 @@
+/// Base exception for all errors thrown by the extension framework.
+class ExtensionException implements Exception {
+  final String message;
+  final Object? cause;
+  final StackTrace? stackTrace;
+
+  const ExtensionException(this.message, {this.cause, this.stackTrace});
+
+  @override
+  String toString() =>
+      cause == null ? '$runtimeType: $message' : '$runtimeType: $message ($cause)';
+}
+
+/// Thrown when the framework is used before initialization or after disposal.
+class FrameworkLifecycleException extends ExtensionException {
+  const FrameworkLifecycleException(super.message, {super.cause, super.stackTrace});
+}
+
+/// Thrown when a requested engine ID is not registered.
+class EngineNotFoundException extends ExtensionException {
+  final String engineId;
+  const EngineNotFoundException(this.engineId)
+      : super('No extension engine registered for "$engineId"');
+}
+
+/// Thrown when an engine or runtime does not support the current platform.
+class UnsupportedPlatformException extends ExtensionException {
+  final String feature;
+  const UnsupportedPlatformException(this.feature)
+      : super('$feature is not supported on this platform');
+}
+
+/// Thrown when a required runtime (such as a JVM or Android host) is missing or not ready.
+class RuntimeUnavailableException extends ExtensionException {
+  final String runtimeId;
+  const RuntimeUnavailableException(this.runtimeId, String reason, {super.cause})
+      : super('Runtime "$runtimeId" unavailable: $reason');
+}
+
+/// Thrown when an extension or runtime call fails during execution.
+class RuntimeExecutionException extends ExtensionException {
+  const RuntimeExecutionException(super.message, {super.cause, super.stackTrace});
+}
+
+/// Thrown when an operation is cancelled via [CancellationToken].
+class ExtensionCancelledException extends ExtensionException {
+  const ExtensionCancelledException([super.message = 'Operation cancelled']);
+}
+
+/// Thrown when installing, updating, or removing an extension fails.
+class ExtensionInstallException extends ExtensionException {
+  const ExtensionInstallException(super.message, {super.cause, super.stackTrace});
+}

@@ -1,0 +1,16 @@
+# Architecture Overview
+
+The framework separates core lifecycle management from ecosystem-specific adapters and execution runtimes:
+
+- **Core (`ExtensionFramework`, `EngineRegistry`, `ExtensionStorage`)**: Manages initialization, engine registration, shared networking, logging, and disposal without knowing engine internals.
+- **Engines (`ExtensionEngine`, `ExtensionSession`)**: Each ecosystem implements its own repository format, discovery, installation, and execution session in isolation.
+- **Runtimes (`RuntimeProvider`, `RuntimeRegistry`, `RuntimeTransport`)**: Decouples execution environments (`JvmRuntimeProvider`, custom Dart or native runtimes) from both core and engines.
+
+```text
+Flutter App
+  └── ExtensionFramework (Public API)
+        ├── EngineRegistry ──▶ AniyomiEngine | MihonEngine | KotatsuEngine | CloudStreamEngine
+        └── RuntimeRegistry ─▶ JvmRuntimeProvider
+                                 ├── Android: AndroidHostTransport (DexClassLoader)
+                                 └── Desktop: JvmSidecarTransport (stdin/stdout JSON)
+```

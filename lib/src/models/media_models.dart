@@ -1,0 +1,175 @@
+/// Publication or release status of a media entry.
+enum MediaStatus {
+  unknown,
+  ongoing,
+  completed,
+  licensed,
+  publishingFinished,
+  cancelled,
+  onHiatus,
+}
+
+/// Paginated list of [MediaItem]s returned by browse or search operations.
+class MediaPage {
+  final List<MediaItem> items;
+  final bool hasNextPage;
+
+  const MediaPage({
+    required this.items,
+    this.hasNextPage = false,
+  });
+}
+
+/// Summary representation of an anime, manga, or video entry.
+class MediaItem {
+  final String url;
+  final String title;
+  final String? coverUrl;
+  final String? description;
+  final String? author;
+  final String? artist;
+  final List<String> genres;
+  final MediaStatus status;
+  final Map<String, dynamic> metadata;
+
+  const MediaItem({
+    required this.url,
+    required this.title,
+    this.coverUrl,
+    this.description,
+    this.author,
+    this.artist,
+    this.genres = const [],
+    this.status = MediaStatus.unknown,
+    this.metadata = const {},
+  });
+
+  Map<String, dynamic> toJson() => {
+        'url': url,
+        'title': title,
+        if (coverUrl != null) 'thumbnail_url': coverUrl,
+        if (description != null) 'description': description,
+        if (author != null) 'author': author,
+        if (artist != null) 'artist': artist,
+        if (genres.isNotEmpty) 'genre': genres,
+        'status': status.index,
+        if (metadata.isNotEmpty) 'metadata': metadata,
+      };
+}
+
+/// Full details and episode/chapter list for a media entry.
+class MediaDetail {
+  final MediaItem item;
+  final List<MediaEpisode> episodes;
+
+  const MediaDetail({
+    required this.item,
+    this.episodes = const [],
+  });
+}
+
+/// Represents an episode (anime/video) or chapter (manga).
+class MediaEpisode {
+  final String url;
+  final String name;
+  final double? number;
+  final int? dateUpload;
+  final String? scanlator;
+  final String? description;
+  final Map<String, dynamic> metadata;
+
+  const MediaEpisode({
+    required this.url,
+    required this.name,
+    this.number,
+    this.dateUpload,
+    this.scanlator,
+    this.description,
+    this.metadata = const {},
+  });
+
+  Map<String, dynamic> toJson() => {
+        'url': url,
+        'name': name,
+        if (number != null) 'episode_number': number,
+        if (dateUpload != null) 'date_upload': dateUpload,
+        if (scanlator != null) 'scanlator': scanlator,
+        if (description != null) 'description': description,
+        if (metadata.isNotEmpty) 'metadata': metadata,
+      };
+}
+
+/// A manga page image descriptor.
+class PageImage {
+  final int index;
+  final String url;
+  final String? imageUrl;
+  final Map<String, String> headers;
+
+  const PageImage({
+    required this.index,
+    required this.url,
+    this.imageUrl,
+    this.headers = const {},
+  });
+
+  /// Best resolved image URL for fetching.
+  String get effectiveUrl => (imageUrl != null && imageUrl!.isNotEmpty) ? imageUrl! : url;
+}
+
+/// Subtitle or audio track attached to a [VideoStream].
+class MediaTrack {
+  final String url;
+  final String label;
+  final String? lang;
+
+  const MediaTrack({
+    required this.url,
+    required this.label,
+    this.lang,
+  });
+}
+
+/// A playable video stream returned by anime or video extensions.
+class VideoStream {
+  final String url;
+  final String quality;
+  final String? title;
+  final Map<String, String> headers;
+  final List<MediaTrack> subtitles;
+  final List<MediaTrack> audios;
+
+  const VideoStream({
+    required this.url,
+    required this.quality,
+    this.title,
+    this.headers = const {},
+    this.subtitles = const [],
+    this.audios = const [],
+  });
+}
+
+/// User-configurable extension preference descriptor.
+class SourcePreference {
+  final String key;
+  final String title;
+  final String? summary;
+  final String type;
+  final dynamic value;
+  final dynamic defaultValue;
+  final List<String> entries;
+  final List<String> entryValues;
+  final Map<String, dynamic> raw;
+
+  const SourcePreference({
+    required this.key,
+    required this.title,
+    required this.type,
+    this.summary,
+    this.value,
+    this.defaultValue,
+    this.entries = const [],
+    this.entryValues = const [],
+    this.raw = const {},
+  });
+}

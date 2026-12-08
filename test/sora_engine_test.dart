@@ -1,0 +1,170 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:shonenx_extension_runtime/shonenx_extension_runtime.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+class _MockJsTransport implements RuntimeTransport {
+  final Map<String, String> loadedModules = {};
+
+  @override
+  Future<bool> cancel(String tokenId) async => true;
+
+  @override
+  Future<dynamic> invoke(
+    String method,
+    Map<String, dynamic> arguments, {
+    Duration timeout = const Duration(minutes: 2),
+    CancellationToken? cancellationToken,
+  }) async {
+    cancellationToken?.throwIfCancelled();
+    if (method == 'loadModule') {
+      loadedModules[arguments['moduleName'] as String] =
+          arguments['sourceCode'] as String;
+      return true;
+    }
+    if (method == 'callMethod') {
+      final fn = arguments['fn'] as String;
+      return switch (fn) {
+        'searchResults' => [
+            {
+              'title': 'Sora Anime',
+              'href': 'https://sora.example/anime/1',
+              'image': 'https://sora.example/cover.jpg',
+            }
+          ],
+        'extractEpisodes' => [
+            {'number': 1, 'href': 'https://sora.example/ep/1', 'title': 'Episode 1'}
+          ],
+        'extractDetails' => [
+            {'description': 'Great show', 'author': 'Author X'}
+          ],
+        'extractStreamUrl' => {
+            'streams': [
+              {'streamUrl': 'https://cdn.example/master.m3u8', 'title': '1080p'}
+            ]
+          },
+        _ => null,
+      };
+    }
+    return null;
+  }
+
+  @override
+  Stream<dynamic> invokeStream(
+    String method,
+    Map<String, dynamic> arguments, {
+    CancellationToken? cancellationToken,
+  }) =>
+      const Stream.empty();
+}
+
+class _MockJsProvider extends RuntimeProvider {
+  final _transport = _MockJsTransport();
+  final _ctrl = StreamController<RuntimeStatus>.broadcast();
+
+  @override
+  String get id => 'quickjs';
+
+  @override
+  String get displayName => 'Mock QuickJS';
+
+  @override
+  Set<HostPlatform> get supportedPlatforms => HostPlatform.values.toSet();
+
+  @override
+  RuntimeStatus get status =>
+      const RuntimeStatus(runtimeId: 'quickjs', state: RuntimeState.ready);
+
+  @override
+  Stream<RuntimeStatus> get statusStream => _ctrl.stream;
+
+  @override
+  Future<bool> isAvailable() async => true;
+
+  @override
+  Future<void> provision({
+    bool force = false,
+    void Function(RuntimeProvisionProgress progress)? onProgress,
+  }) async {}
+
+  @override
+  Future<RuntimeTransport> initialize() async => _transport;
+
+  @override
+  RuntimeTransport? get transport => _transport;
+
+  @override
+  Future<void> dispose() async => _ctrl.close();
+}
+
+void main() {
+  late Directory tempDir;
+
+  setUp(() async {
+    tempDir = await Directory.systemTemp.createTemp('ext_fw_sora_test_');
+  });
+
+  tearDown(() async {
+    if (await tempDir.exists()) {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  test('SoraEngine discovers, installs, and executes JS modules', () async {
+    final httpClient = MockClient((req) async {
+      if (req.url.toString().endsWith('repo.json')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'sourceName': 'SampleSora',
+              'type': 'anime',
+              'language': 'en',
+              'version': '1.0.0',
+              'scriptUrl': 'https://sora.example/sample.js',
+            }
+          ]),
+          200,
+        );
+      }
+      return http.Response('function searchResults(q) { return []; }', 200);
+    });
+
+    final framework = await ExtensionFramework.initialize(
+      config: FrameworkConfig(
+        storageDirectory: tempDir,
+        httpClient: httpClient,
+        registerDefaultRuntimes: false,
+        runtimes: [_MockJsProvider()],
+        engines: [SoraEngine()],
+      ),
+    );
+
+    await framework.engines
+        .require('sora')
+        .addRepository('https://sora.example/repo.json');
+    final avail = await framework.fetchAvailable(engineId: 'sora', forceRefresh: true);
+    expect(avail, hasLength(1));
+    expect(avail.first.mediaType, MediaType.anime);
+
+    await framework.install(avail.first);
+    final installed = await framework.fetchInstalled(engineId: 'sora');
+    expect(installed, hasLength(1));
+
+    final session = framework.openSession(installed.first);
+    final search = await session.search('test', 1);
+    expect(search.items.single.title, 'Sora Anime');
+
+    final detail = await session.getDetail(search.items.single);
+    expect(detail.item.description, 'Great show');
+    expect(detail.episodes.single.name, 'Episode 1');
+
+    final videos = await session.getVideoList(detail.episodes.single);
+    expect(videos.single.url, 'https://cdn.example/master.m3u8');
+
+    await framework.dispose();
+  });
+}
