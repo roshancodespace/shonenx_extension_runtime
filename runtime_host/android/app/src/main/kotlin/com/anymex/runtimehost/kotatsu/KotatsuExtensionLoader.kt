@@ -263,6 +263,7 @@ object KotatsuExtensionLoader {
                 try {
                     val cachedText = cacheFile.readText()
                     val jsonArray = org.json.JSONArray(cachedText)
+                    if (jsonArray.length() > 0) {
                     val cachedList = mutableListOf<Map<String, Any?>>()
                     
                     folder.listFiles { file -> file.name == "plugin.jar" || file.name == "kotatsu_plugin.jar" || (file.extension == "jar" && file.name.contains("kotatsu")) }?.forEach { jar ->
@@ -309,6 +310,7 @@ object KotatsuExtensionLoader {
                     }
                     System.err.println("[Kotatsu-Android] Loaded ${cachedList.size} sources from cache.")
                     return@withLock cachedList
+                    }
                 } catch (e: Exception) {
                     System.err.println("[Kotatsu-Android] Failed to load cache: ${e.message}. Rescanning...")
                 }
@@ -502,16 +504,18 @@ object KotatsuExtensionLoader {
 
             System.err.println("[Kotatsu-Android] Scan complete. Found ${list.size} sources.")
 
-            try {
-                val jsonArr = org.json.JSONArray()
-                for (item in list) {
-                    val jsonObj = org.json.JSONObject(item)
-                    jsonArr.put(jsonObj)
+            if (list.isNotEmpty()) {
+                try {
+                    val jsonArr = org.json.JSONArray()
+                    for (item in list) {
+                        val jsonObj = org.json.JSONObject(item)
+                        jsonArr.put(jsonObj)
+                    }
+                    cacheFile.writeText(jsonArr.toString())
+                    System.err.println("[Kotatsu-Android] Saved cache to ${cacheFile.absolutePath}")
+                } catch (e: Exception) {
+                    System.err.println("[Kotatsu-Android] Failed to save cache: ${e.message}")
                 }
-                cacheFile.writeText(jsonArr.toString())
-                System.err.println("[Kotatsu-Android] Saved cache to ${cacheFile.absolutePath}")
-            } catch (e: Exception) {
-                System.err.println("[Kotatsu-Android] Failed to save cache: ${e.message}")
             }
 
             list

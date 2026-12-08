@@ -174,6 +174,15 @@ void main() {
     await framework.engines
         .require('kotatsu')
         .addRepository('https://example.com/plugin.jar');
+    final kotatsuAvailable = await framework.fetchAvailable(
+      engineId: 'kotatsu',
+      forceRefresh: true,
+    );
+    expect(kotatsuAvailable, hasLength(1));
+    expect(kotatsuAvailable.first.metadata.containsKey('pkgName'), isFalse);
+    expect(await framework.fetchInstalled(engineId: 'kotatsu'), isEmpty);
+
+    await framework.install(kotatsuAvailable.first);
     final kotatsuInstalled = await framework.fetchInstalled(engineId: 'kotatsu');
     expect(kotatsuInstalled, hasLength(1));
 

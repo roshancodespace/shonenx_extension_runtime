@@ -276,6 +276,7 @@ object KotatsuExtensionLoader {
                 try {
                     val cachedText = cacheFile.readText()
                     val parsedArray = gson.fromJson(cachedText, JsonArray::class.java)
+                    if (parsedArray != null && parsedArray.size() > 0) {
                     
                     folder.listFiles { file -> file.name == "plugin.jar" || file.name == "kotatsu_plugin.jar" || (file.extension == "jar" && file.name.contains("kotatsu")) }?.forEach { jar ->
                         try {
@@ -298,6 +299,7 @@ object KotatsuExtensionLoader {
                     }
                     System.err.println("[Kotatsu] Loaded ${parsedArray.size()} sources from cache.")
                     return@withLock cachedText
+                    }
                 } catch (e: Exception) {
                     System.err.println("[Kotatsu] Failed to load cache: ${e.message}. Rescanning...")
                 }
@@ -401,11 +403,13 @@ object KotatsuExtensionLoader {
             val finalJson = gson.toJson(jsonArray)
             System.err.println("[Kotatsu] Scan complete. Found ${jsonArray.size()} sources.")
             
-            try {
-                cacheFile.writeText(finalJson)
-                System.err.println("[Kotatsu] Saved cache to ${cacheFile.absolutePath}")
-            } catch (e: Exception) {
-                System.err.println("[Kotatsu] Failed to save cache: ${e.message}")
+            if (jsonArray.size() > 0) {
+                try {
+                    cacheFile.writeText(finalJson)
+                    System.err.println("[Kotatsu] Saved cache to ${cacheFile.absolutePath}")
+                } catch (e: Exception) {
+                    System.err.println("[Kotatsu] Failed to save cache: ${e.message}")
+                }
             }
 
             finalJson

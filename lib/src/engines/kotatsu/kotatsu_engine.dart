@@ -233,22 +233,19 @@ class KotatsuEngine extends ExtensionEngine {
   @override
   Future<List<ExtensionSource>> fetchInstalled({MediaType? mediaType}) async {
     if (mediaType != null && mediaType != MediaType.manga) return const [];
-    final installed = <ExtensionSource>[];
     final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
     if (!await jarFile.exists()) {
       return const [];
     }
+    final savedInstalled = await _repoStore!.loadCachedCatalog('installed');
+    if (savedInstalled.isEmpty) {
+      return const [];
+    }
     final transport = await _ctx.runtimes.acquireTransport('jvm');
-    final raw = await transport.invoke('kotatsuLoadExtensions', {
+    await transport.invoke('kotatsuLoadExtensions', {
       'folderPath': _extDir!.path,
     });
-    installed.addAll(_parseSources(raw, installed: true));
-    final savedJsonSites = await _repoStore!.loadCachedCatalog('installed');
-    final byId = <String, ExtensionSource>{
-      for (final s in savedJsonSites) s.id: s,
-      for (final s in installed) s.id: s,
-    };
-    return byId.values.toList();
+    return savedInstalled.map((s) => s.copyWith(isInstalled: true)).toList();
   }
 
   List<ExtensionSource> _parseSources(dynamic raw, {required bool installed}) {
@@ -269,7 +266,8 @@ class KotatsuEngine extends ExtensionEngine {
         supportsPopular: map['supportsPopular'] as bool? ?? true,
         supportsLatest: map['supportsLatest'] as bool? ?? true,
         metadata: {
-          if (map['pkgName'] != null) 'pkgName': map['pkgName'],
+          if (map['pkgName'] != null && map['pkgName'] != 'kotatsu.plugin')
+            'pkgName': map['pkgName'],
           if (map['jarName'] != null) 'jarName': map['jarName'],
         },
       );
@@ -281,40 +279,36 @@ class KotatsuEngine extends ExtensionEngine {
     ExtensionSource source, {
     void Function(double progress)? onProgress,
   }) async {
-    if (source.metadata['sourceKind'] == 'json_site') {
-      final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
-      if (!await jarFile.exists()) {
-        final repos = await getRepositories();
-        final jarRepo = repos.where((r) => !_isJsonRepoUrl(r.url)).firstOrNull;
-        if (jarRepo != null) {
-          final downloader = DownloadService(_ctx.httpClient);
-          await downloader.downloadFile(jarRepo.url, jarFile.path);
-        }
+    final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
+    if (!await jarFile.exists()) {
+      final repos = await getRepositories();
+      final jarRepo = repos.where((r) => !_isJsonRepoUrl(r.url)).firstOrNull;
+      if (jarRepo != null) {
+        final downloader = DownloadService(_ctx.httpClient);
+        await downloader.downloadFile(jarRepo.url, jarFile.path);
       }
-      if (!await jarFile.exists()) {
-        throw const ExtensionInstallException(
-          'Kotatsu parser bundle (plugin.jar) is missing. Add a Kotatsu plugin.jar repository first.',
-        );
-      }
-      final existing = await _repoStore!.loadCachedCatalog('installed');
-      final updated = [
-        ...existing.where((s) => s.id != source.id),
-        source.copyWith(isInstalled: true),
-      ];
-      await _repoStore!.saveCachedCatalog(updated, 'installed');
     }
+    if (!await jarFile.exists()) {
+      throw const ExtensionInstallException(
+        'Kotatsu parser bundle (plugin.jar) is missing. Add a Kotatsu plugin.jar repository first.',
+      );
+    }
+    final existing = await _repoStore!.loadCachedCatalog('installed');
+    final updated = [
+      ...existing.where((s) => s.id != source.id),
+      source.copyWith(isInstalled: true),
+    ];
+    await _repoStore!.saveCachedCatalog(updated, 'installed');
     onProgress?.call(1.0);
   }
 
   @override
   Future<void> uninstall(ExtensionSource source) async {
-    if (source.metadata['sourceKind'] == 'json_site') {
-      final existing = await _repoStore!.loadCachedCatalog('installed');
-      await _repoStore!.saveCachedCatalog(
-        existing.where((s) => s.id != source.id).toList(),
-        'installed',
-      );
-    }
+    final existing = await _repoStore!.loadCachedCatalog('installed');
+    await _repoStore!.saveCachedCatalog(
+      existing.where((s) => s.id != source.id).toList(),
+      'installed',
+    );
   }
 
   @override
