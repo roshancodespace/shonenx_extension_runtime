@@ -1151,6 +1151,21 @@ object RuntimeBridge {
     }
 
     @JvmStatic
+    fun dispatch(context: Context, methodName: String, args: Map<String, Any?>): Any? {
+        fun str(k: String, d: String = ""): String = args[k]?.toString() ?: d
+        fun int(k: String, d: Int = 0): Int = (args[k] as? Number)?.toInt() ?: d
+        return when (methodName) {
+            "kotatsuLoadExtensions" -> kotatsuLoadExtensions(context, args["folderPath"]?.toString() ?: args["path"]?.toString())
+            "kotatsuGetPopular" -> kotatsuGetPopular(context, str("sourceId"), int("page", 1))
+            "kotatsuGetLatestUpdates" -> kotatsuGetLatestUpdates(context, str("sourceId"), int("page", 1))
+            "kotatsuSearch" -> kotatsuSearch(context, str("sourceId"), str("query"), int("page", 1))
+            "kotatsuGetDetail" -> kotatsuGetDetail(context, str("sourceId"), str("url"), str("title"), str("cover"))
+            "kotatsuGetPageList" -> kotatsuGetPageList(context, str("sourceId"), str("url"), str("name"))
+            else -> throw NoSuchMethodException("RuntimeBridge.$methodName not supported in dispatch")
+        }
+    }
+
+    @JvmStatic
     @JvmOverloads
     fun kotatsuLoadExtensions(context: Context, folderPath: String?): List<Map<String, Any?>> {
         return runBlocking {

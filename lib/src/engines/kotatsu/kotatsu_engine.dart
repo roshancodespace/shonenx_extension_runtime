@@ -101,6 +101,10 @@ class KotatsuEngine extends ExtensionEngine {
       final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
       final downloader = DownloadService(_ctx.httpClient);
       await downloader.downloadFile(uri.toString(), jarFile.path);
+      final cacheFile = File(p.join(_extDir!.path, 'kotatsu_extensions_cache.json'));
+      if (await cacheFile.exists()) {
+        await cacheFile.delete();
+      }
     }
 
     final repo = ExtensionRepository(
@@ -200,10 +204,7 @@ class KotatsuEngine extends ExtensionEngine {
       if (name.isEmpty) continue;
       final lang = map['lang']?.toString().trim();
       final siteUrl = map['url']?.toString().trim();
-      final slug = name
-          .toLowerCase()
-          .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
-          .replaceAll(RegExp(r'^_+|_+$'), '');
+      final slug = name.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toLowerCase();
       final sourceId = 'kotatsu_${slug.isEmpty ? name.hashCode : slug}';
 
       sources.add(
@@ -234,16 +235,20 @@ class KotatsuEngine extends ExtensionEngine {
     if (mediaType != null && mediaType != MediaType.manga) return const [];
     final installed = <ExtensionSource>[];
     final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
-    if (await jarFile.exists()) {
-      final transport = await _ctx.runtimes.acquireTransport('jvm');
-      final raw = await transport.invoke('kotatsuLoadExtensions', {
-        'folderPath': _extDir!.path,
-      });
-      installed.addAll(_parseSources(raw, installed: true));
+    if (!await jarFile.exists()) {
+      return const [];
     }
+    final transport = await _ctx.runtimes.acquireTransport('jvm');
+    final raw = await transport.invoke('kotatsuLoadExtensions', {
+      'folderPath': _extDir!.path,
+    });
+    installed.addAll(_parseSources(raw, installed: true));
     final savedJsonSites = await _repoStore!.loadCachedCatalog('installed');
-    installed.addAll(savedJsonSites);
-    return installed;
+    final byId = <String, ExtensionSource>{
+      for (final s in savedJsonSites) s.id: s,
+      for (final s in installed) s.id: s,
+    };
+    return byId.values.toList();
   }
 
   List<ExtensionSource> _parseSources(dynamic raw, {required bool installed}) {
@@ -277,6 +282,20 @@ class KotatsuEngine extends ExtensionEngine {
     void Function(double progress)? onProgress,
   }) async {
     if (source.metadata['sourceKind'] == 'json_site') {
+      final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
+      if (!await jarFile.exists()) {
+        final repos = await getRepositories();
+        final jarRepo = repos.where((r) => !_isJsonRepoUrl(r.url)).firstOrNull;
+        if (jarRepo != null) {
+          final downloader = DownloadService(_ctx.httpClient);
+          await downloader.downloadFile(jarRepo.url, jarFile.path);
+        }
+      }
+      if (!await jarFile.exists()) {
+        throw const ExtensionInstallException(
+          'Kotatsu parser bundle (plugin.jar) is missing. Add a Kotatsu plugin.jar repository first.',
+        );
+      }
       final existing = await _repoStore!.loadCachedCatalog('installed');
       final updated = [
         ...existing.where((s) => s.id != source.id),

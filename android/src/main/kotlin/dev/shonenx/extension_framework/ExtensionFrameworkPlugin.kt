@@ -91,6 +91,7 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
                     }
                 }
             }
+
             "cancelRequest" -> {
                 val token = call.argument<String>("token") ?: ""
                 scope.launch {
@@ -102,6 +103,7 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
                     withContext(Dispatchers.Main) { result.success(cancelled) }
                 }
             }
+
             "invoke" -> {
                 val method = call.argument<String>("method") ?: ""
                 val args = call.argument<Map<String, Any?>>("args") ?: emptyMap()
@@ -116,6 +118,7 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
                     }
                 }
             }
+
             else -> result.notImplemented()
         }
     }
@@ -146,10 +149,17 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
     private fun invokeBridgeMethod(methodName: String, args: Map<String, Any?>): Any? {
         val bridge = runtimeBridge ?: throw IllegalStateException("Runtime host not loaded")
         val clazz = bridgeClass ?: throw IllegalStateException("Runtime host class missing")
-        val method: Method = clazz.methods.firstOrNull {
+        val mapMethod = clazz.methods.firstOrNull {
             it.name == methodName && it.parameterCount == 1
+        }
+        if (mapMethod != null) {
+            return mapMethod.invoke(bridge, args)
+        }
+        val dispatchMethod = clazz.methods.firstOrNull {
+            it.name == "dispatch" && it.parameterCount == 3
         } ?: throw NoSuchMethodException("RuntimeBridge.$methodName(Map) not found")
-        return method.invoke(bridge, args)
+        val ctx = activity ?: appContext ?: throw IllegalStateException("Android Context missing")
+        return dispatchMethod.invoke(bridge, ctx, methodName, args)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
