@@ -37,3 +37,5 @@ flutter:
       android:
         package: dev.shonenx.extension_framework
         pluginClass: ExtensionFrameworkPlugin
+      ios:
+        pluginClass: ShonenxExtensionRuntimePlugin

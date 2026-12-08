@@ -10,6 +10,7 @@ import '../../models/media_type.dart';
 import '../../services/download_service.dart';
 import '../contracts/runtime_provider.dart';
 import 'android_host_transport.dart';
+import 'ios_embedded_jvm_transport.dart';
 import 'jre_provisioner.dart';
 import 'jvm_sidecar_transport.dart';
 
@@ -52,6 +53,7 @@ class JvmRuntimeProvider extends RuntimeProvider {
 
   JvmSidecarTransport? _sidecar;
   AndroidHostTransport? _androidHost;
+  IosEmbeddedJvmTransport? _iosHost;
 
   JvmRuntimeProvider({
     required this.rootDirectory,
@@ -78,6 +80,7 @@ class JvmRuntimeProvider extends RuntimeProvider {
   @override
   Set<HostPlatform> get supportedPlatforms => const {
         HostPlatform.android,
+        HostPlatform.ios,
         HostPlatform.windows,
         HostPlatform.linux,
         HostPlatform.macos,
@@ -138,7 +141,7 @@ class JvmRuntimeProvider extends RuntimeProvider {
     if (!supportedPlatforms.contains(HostPlatform.current)) return false;
     final bridge = await findBridgeArtifact();
     if (bridge == null) return false;
-    if (Platform.isAndroid) return true;
+    if (Platform.isAndroid || Platform.isIOS) return true;
     final java = await _jreProvisioner.findJavaExecutable();
     return java != null;
   }
@@ -257,6 +260,22 @@ class JvmRuntimeProvider extends RuntimeProvider {
         return host;
       }
 
+      if (Platform.isIOS) {
+        final iosHost = IosEmbeddedJvmTransport(
+          bridgeJarPath: bridgePath,
+          logDirectory: p.join(runtimeDir.path, 'logs'),
+          logger: logger,
+        );
+        await iosHost.start();
+        _iosHost = iosHost;
+        _emitStatus(RuntimeStatus(
+          runtimeId: 'jvm',
+          state: RuntimeState.ready,
+          version: bridgeArtifact?.version,
+        ));
+        return iosHost;
+      }
+
       final javaExe = await _jreProvisioner.findJavaExecutable();
       if (javaExe == null) {
         throw RuntimeUnavailableException(
@@ -290,14 +309,19 @@ class JvmRuntimeProvider extends RuntimeProvider {
   }
 
   @override
-  RuntimeTransport? get transport =>
-      Platform.isAndroid ? _androidHost : _sidecar;
+  RuntimeTransport? get transport {
+    if (Platform.isAndroid) return _androidHost;
+    if (Platform.isIOS) return _iosHost;
+    return _sidecar;
+  }
 
   @override
   Future<void> dispose() async {
     await _sidecar?.dispose();
+    await _iosHost?.dispose();
     _sidecar = null;
     _androidHost = null;
+    _iosHost = null;
     _emitStatus(const RuntimeStatus(
       runtimeId: 'jvm',
       state: RuntimeState.disposed,

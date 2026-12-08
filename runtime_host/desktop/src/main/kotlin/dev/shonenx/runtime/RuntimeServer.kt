@@ -244,13 +244,76 @@ private fun registerDefaultHandlers(router: MethodRouter) {
     }
 }
 
+private val sharedGson = Gson()
+private val sharedRouter by lazy { MethodRouter().also(::registerDefaultHandlers) }
+
+private fun toJsonElement(value: Any?): JsonElement = when (value) {
+    null -> com.google.gson.JsonNull.INSTANCE
+    is JsonElement -> value
+    is String -> try { sharedGson.fromJson(value, JsonElement::class.java) } catch (_: Exception) { JsonPrimitive(value) }
+    else -> sharedGson.toJsonTree(value)
+}
+
+/** Handles a single JSON RPC request synchronously (used by in-process iOS EmbeddedBridge). */
+internal fun handleJsonRequest(requestJson: String): String {
+    val req = try {
+        sharedGson.fromJson(requestJson, JsonObject::class.java)
+    } catch (t: Throwable) {
+        return sharedGson.toJson(JsonObject().apply {
+            addProperty("success", false)
+            addProperty("error", "Invalid JSON: ${t.message}")
+        })
+    }
+    val reqId = req.get("id")?.let { if (it.isJsonPrimitive) it.asString else null }
+    val method = req.get("method")?.let { if (it.isJsonPrimitive) it.asString else null }
+    val args = req.getAsJsonObject("args") ?: JsonObject()
+
+    if (method == null) {
+        return sharedGson.toJson(JsonObject().apply {
+            if (reqId != null) addProperty("id", reqId)
+            addProperty("success", false)
+            addProperty("error", "Missing method")
+        })
+    }
+    val handler = sharedRouter.resolve(method)
+        ?: return sharedGson.toJson(JsonObject().apply {
+            if (reqId != null) addProperty("id", reqId)
+            addProperty("success", false)
+            addProperty("error", "Unknown method: $method")
+        })
+
+    return try {
+        val events = mutableListOf<JsonElement>()
+        val result = runBlocking(Dispatchers.IO) {
+            handler.handle(args) { eventData ->
+                events.add(toJsonElement(eventData))
+            }
+        }
+        sharedGson.toJson(JsonObject().apply {
+            if (reqId != null) addProperty("id", reqId)
+            addProperty("success", true)
+            if (events.isNotEmpty() && result == "completed") {
+                add("data", sharedGson.toJsonTree(events))
+            } else {
+                add("data", toJsonElement(result))
+            }
+        })
+    } catch (t: Throwable) {
+        sharedGson.toJson(JsonObject().apply {
+            if (reqId != null) addProperty("id", reqId)
+            addProperty("success", false)
+            addProperty("error", t.message ?: t.javaClass.simpleName)
+        })
+    }
+}
+
 fun main() = runBlocking {
     val reader = System.`in`.bufferedReader(Charsets.UTF_8)
     val cleanOut = PrintStream(System.out, true, "UTF-8")
     System.setOut(PrintStream(System.err, true, "UTF-8"))
 
-    val gson = Gson()
-    val router = MethodRouter().also(::registerDefaultHandlers)
+    val gson = sharedGson
+    val router = sharedRouter
     val activeJobs = ConcurrentHashMap<String, Job>()
     val tokenToReqId = ConcurrentHashMap<String, String>()
     val outLock = Any()
@@ -261,13 +324,6 @@ fun main() = runBlocking {
             cleanOut.println(gson.toJson(obj))
             cleanOut.flush()
         }
-    }
-
-    fun toJsonElement(value: Any?): JsonElement = when (value) {
-        null -> com.google.gson.JsonNull.INSTANCE
-        is JsonElement -> value
-        is String -> try { gson.fromJson(value, JsonElement::class.java) } catch (_: Exception) { JsonPrimitive(value) }
-        else -> gson.toJsonTree(value)
     }
 
     System.err.println("Sidecar Process Started")

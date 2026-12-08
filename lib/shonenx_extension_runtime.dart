@@ -24,6 +24,7 @@ export 'src/models/media_type.dart';
 export 'src/runtime/contracts/runtime_provider.dart';
 export 'src/runtime/contracts/runtime_registry.dart';
 export 'src/runtime/java/android_host_transport.dart';
+export 'src/runtime/java/ios_embedded_jvm_transport.dart';
 export 'src/runtime/java/jre_provisioner.dart';
 export 'src/runtime/java/jvm_runtime_provider.dart';
 export 'src/runtime/java/jvm_sidecar_transport.dart';

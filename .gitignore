@@ -18,6 +18,10 @@ runtime_host/**/.gradle/
 runtime_host/**/build/
 *.class
 
+# iOS generated runtime frameworks
+ios/Frameworks/
+ios/shonenx_embedded_jvm/Runtime/
+
 # VitePress Docs
 docs/node_modules/
 docs/.vitepress/cache/

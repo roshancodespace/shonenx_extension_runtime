@@ -9,8 +9,9 @@ The framework separates core lifecycle management from ecosystem-specific adapte
 ```text
 Flutter App
   └── ExtensionFramework (Public API)
-        ├── EngineRegistry ──▶ AniyomiEngine | MihonEngine | KotatsuEngine | CloudStreamEngine
-        └── RuntimeRegistry ─▶ JvmRuntimeProvider
+        ├── EngineRegistry ──▶ AniyomiEngine | MihonEngine | KotatsuEngine | CloudStreamEngine | SoraEngine
+        └── RuntimeRegistry ─▶ JvmRuntimeProvider | QuickJsRuntimeProvider
                                  ├── Android: AndroidHostTransport (DexClassLoader)
+                                 ├── iOS: IosEmbeddedJvmTransport (OpenJDK Zero)
                                  └── Desktop: JvmSidecarTransport (stdin/stdout JSON)
 ```

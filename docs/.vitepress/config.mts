@@ -22,21 +22,18 @@ export default defineConfig({
       {
         text: 'Getting Started',
         items: [
-          { text: 'Installation', link: '/getting-started/installation' },
-          { text: 'Flutter & Dart Requirements', link: '/getting-started/requirements' },
+          { text: 'Quick Start & Installation', link: '/getting-started/installation' },
+          { text: 'Runtime & Bridge Setup', link: '/getting-started/java-setup' },
           { text: 'Platform Requirements', link: '/getting-started/platforms' },
-          { text: 'Runtime & Java Setup', link: '/getting-started/java-setup' },
         ],
       },
       {
         text: 'Usage Guide',
         items: [
-          { text: 'Initialization', link: '/guide/initialization' },
-          { text: 'Engine Configuration', link: '/guide/engines' },
-          { text: 'Discovery & Installation', link: '/guide/discovery' },
-          { text: 'Extension Execution', link: '/guide/execution' },
+          { text: 'Initialization & Config', link: '/guide/initialization' },
+          { text: 'Repos, Discovery & Install', link: '/guide/discovery' },
+          { text: 'Executing Extensions', link: '/guide/execution' },
           { text: 'Custom Engine Integration', link: '/guide/custom-engine' },
-          { text: 'ShonenX Integration', link: '/guide/shonenx' },
         ],
       },
       {

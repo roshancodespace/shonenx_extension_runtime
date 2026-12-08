@@ -1,25 +1,53 @@
-# Extension Discovery & Installation
+# Repos, Discovery & Installation
+
+## Managing Repositories
+
+Each engine manages its own list of extension repositories:
 
 ```dart
-// 1. Add a repository for a specific engine
 final mihon = framework.engines.require('mihon');
-await mihon.addRepository('https://example.com/repo/index.min.json');
 
-// 2. Fetch available extensions
-final available = await framework.fetchAvailable(
-  engineId: 'mihon',
-  forceRefresh: true,
+// Add a repo (optionally with a display name)
+await mihon.addRepository(
+  'https://example.com/repo/index.min.json',
+  name: 'Example Repo',
 );
 
-// 3. Install an extension
+// List configured repos
+final repos = await mihon.getRepositories();
+
+// Remove a repo
+await mihon.removeRepository('https://example.com/repo/index.min.json');
+```
+
+## Fetching Available & Installed Extensions
+
+```dart
+// Fetch available extensions across all engines (or filter by engineId / mediaType)
+final available = await framework.fetchAvailable(
+  engineId: 'mihon',
+  mediaType: MediaType.manga,
+  forceRefresh: true, // bypasses in-memory repo cache
+);
+
+// Fetch installed extensions (includes `hasUpdate` when a newer version is in a repo)
+final installed = await framework.fetchInstalled();
+```
+
+## Installing, Updating & Uninstalling
+
+```dart
+// Install an extension with optional download progress
 await framework.install(
   available.first,
   onProgress: (p) => print('Install: ${(p * 100).toStringAsFixed(0)}%'),
 );
 
-// 4. List installed extensions
-final installed = await framework.fetchInstalled(engineId: 'mihon');
+// Update any installed extension where `source.hasUpdate` is true
+for (final ext in installed.where((s) => s.hasUpdate)) {
+  await framework.engines.require(ext.engineId).update(ext);
+}
 
-// 5. Uninstall
+// Uninstall
 await framework.uninstall(installed.first);
 ```
