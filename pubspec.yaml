@@ -3,7 +3,7 @@ description: >-
   ShonenX Extension Runtime — an independent, lightweight, modular,
   multi-engine Flutter extension runtime by RoshanCodespace supporting
   Aniyomi, Mihon/Tachiyomi, Kotatsu, CloudStream, and Sora/JS.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/roshancodespace/shonenx_extension_runtime
 repository: https://github.com/roshancodespace/shonenx_extension_runtime
 issue_tracker: https://github.com/roshancodespace/shonenx_extension_runtime/issues
