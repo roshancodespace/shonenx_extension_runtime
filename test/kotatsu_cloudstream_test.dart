@@ -208,4 +208,84 @@ void main() {
 
     await framework.dispose();
   });
+
+  test('Kotatsu JSON repo parses sites and repo removal clears cached catalog', () async {
+    final tempDir = await Directory.systemTemp.createTemp('kotatsu_json_test');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    final transport = _MockJvmTransport((method, args) => const []);
+    final httpClient = MockClient((req) async {
+      if (req.url.toString().endsWith('kototoro-parsers.json')) {
+        return http.Response(
+          jsonEncode({
+            'sites': [
+              {
+                'name': 'MangaOne',
+                'lang': 'en',
+                'url': 'https://mangaone.example',
+                'icon': 'https://mangaone.example/icon.png',
+                'contentType': 'MANGA',
+                'isBroken': false,
+              },
+              {
+                'name': 'BrokenSite',
+                'lang': 'en',
+                'url': 'https://broken.example',
+                'contentType': 'MANGA',
+                'isBroken': true,
+              },
+              {
+                'name': 'VideoSite',
+                'lang': 'zh',
+                'url': 'https://video.example',
+                'contentType': 'VIDEO',
+                'isBroken': false,
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      return http.Response(
+        jsonEncode([
+          {
+            'id': 'moviebox',
+            'name': 'MovieBox',
+            'internalName': 'MovieBox',
+            'url': 'https://example.com/moviebox.cs3',
+            'version': '1.0.0',
+          },
+        ]),
+        200,
+      );
+    });
+
+    final framework = await ExtensionFramework.initialize(
+      config: FrameworkConfig(
+        storageDirectory: tempDir,
+        httpClient: httpClient,
+        registerDefaultRuntimes: false,
+        runtimes: [_MockJvmProvider(transport)],
+        engines: [KotatsuEngine(), CloudStreamEngine()],
+      ),
+    );
+
+    final kotatsu = framework.engines.require('kotatsu');
+    await kotatsu.addRepository('https://kotatsu.example/kototoro-parsers.json');
+    final kotatsuAvail = await framework.fetchAvailable(engineId: 'kotatsu');
+    expect(kotatsuAvail, hasLength(1));
+    expect(kotatsuAvail.single.name, 'MangaOne');
+    expect(kotatsuAvail.single.mediaType, MediaType.manga);
+
+    await kotatsu.removeRepository('https://kotatsu.example/kototoro-parsers.json');
+    expect(await framework.fetchAvailable(engineId: 'kotatsu'), isEmpty);
+
+    final cs = framework.engines.require('cloudstream');
+    await cs.addRepository('https://cs.example/plugins.json');
+    expect(await framework.fetchAvailable(engineId: 'cloudstream'), hasLength(1));
+    await cs.removeRepository('https://cs.example/plugins.json');
+    expect(await framework.fetchAvailable(engineId: 'cloudstream'), isEmpty);
+
+    await framework.dispose();
+  });
 }

@@ -60,4 +60,8 @@ class RepositoryStore {
       jsonEncode(sources.map((s) => s.toJson()).toList()),
     );
   }
+
+  Future<void> clearCachedCatalog([String suffix = 'all']) async {
+    await _storage.remove(_cacheKey(suffix));
+  }
 }

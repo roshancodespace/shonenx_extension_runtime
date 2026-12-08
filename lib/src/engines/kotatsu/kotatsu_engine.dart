@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -66,6 +67,11 @@ class KotatsuEngine extends ExtensionEngine {
   Future<List<ExtensionRepository>> getRepositories() =>
       _repoStore!.loadRepositories();
 
+  bool _isJsonRepoUrl(String url) {
+    final lower = url.toLowerCase();
+    return lower.endsWith('.json') || lower.contains('.json?');
+  }
+
   @override
   Future<ExtensionRepository> addRepository(
     String url, {
@@ -77,9 +83,25 @@ class KotatsuEngine extends ExtensionEngine {
       throw ExtensionInstallException('Invalid Kotatsu repository URL: $url');
     }
 
-    final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
-    final downloader = DownloadService(_ctx.httpClient);
-    await downloader.downloadFile(uri.toString(), jarFile.path);
+    final isJsonRepo = _isJsonRepoUrl(uri.toString());
+    if (isJsonRepo) {
+      final res = await _ctx.httpClient
+          .get(uri)
+          .timeout(const Duration(seconds: 20));
+      if (res.statusCode != 200) {
+        throw HttpException('HTTP ${res.statusCode}', uri: uri);
+      }
+      final decoded = jsonDecode(res.body);
+      if (decoded is! List && (decoded is! Map || decoded['sites'] is! List)) {
+        throw ExtensionInstallException(
+          'Invalid Kotatsu JSON repository format at $url',
+        );
+      }
+    } else {
+      final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
+      final downloader = DownloadService(_ctx.httpClient);
+      await downloader.downloadFile(uri.toString(), jarFile.path);
+    }
 
     final repo = ExtensionRepository(
       engineId: id,
@@ -91,18 +113,23 @@ class KotatsuEngine extends ExtensionEngine {
     if (!repos.contains(repo)) {
       await _repoStore!.saveRepositories([...repos, repo]);
     }
+    await _repoStore!.clearCachedCatalog();
     return repo;
   }
 
   @override
   Future<void> removeRepository(String url) async {
     final repos = await getRepositories();
-    await _repoStore!.saveRepositories(
-      repos.where((r) => r.url != url).toList(),
-    );
-    final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
-    if (await jarFile.exists()) {
-      await jarFile.delete();
+    final updated = repos.where((r) => r.url != url).toList();
+    await _repoStore!.saveRepositories(updated);
+    await _repoStore!.clearCachedCatalog();
+
+    final hasRemainingJarRepo = updated.any((r) => !_isJsonRepoUrl(r.url));
+    if (!_isJsonRepoUrl(url) && !hasRemainingJarRepo) {
+      final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
+      if (await jarFile.exists()) {
+        await jarFile.delete();
+      }
     }
   }
 
@@ -117,29 +144,106 @@ class KotatsuEngine extends ExtensionEngine {
       if (cached.isNotEmpty) return cached;
     }
 
-    final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
-    if (!await jarFile.exists()) return const [];
+    final repos = await getRepositories();
+    final all = <ExtensionSource>[];
 
-    final transport = await _ctx.runtimes.acquireTransport('jvm');
-    final raw = await transport.invoke('kotatsuLoadExtensions', {
-      'folderPath': _extDir!.path,
-    });
-    final sources = _parseSources(raw, installed: false);
-    await _repoStore!.saveCachedCatalog(sources);
+    final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
+    if (await jarFile.exists()) {
+      final transport = await _ctx.runtimes.acquireTransport('jvm');
+      final raw = await transport.invoke('kotatsuLoadExtensions', {
+        'folderPath': _extDir!.path,
+      });
+      all.addAll(_parseSources(raw, installed: false));
+    }
+
+    for (final repo in repos.where((r) => _isJsonRepoUrl(r.url))) {
+      try {
+        all.addAll(await _fetchJsonSites(repo.url));
+      } catch (e) {
+        _ctx.logger.warning(id, 'Failed to fetch Kotatsu repo ${repo.url}: $e');
+      }
+    }
+
+    if (repos.isEmpty && !await jarFile.exists()) {
+      await _repoStore!.clearCachedCatalog();
+      return const [];
+    }
+
+    await _repoStore!.saveCachedCatalog(all);
+    return all;
+  }
+
+  Future<List<ExtensionSource>> _fetchJsonSites(String repoUrl) async {
+    final res = await _ctx.httpClient
+        .get(Uri.parse(repoUrl))
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) {
+      throw HttpException('HTTP ${res.statusCode}', uri: Uri.parse(repoUrl));
+    }
+    final decoded = jsonDecode(res.body);
+    final rawSites = switch (decoded) {
+      final List<dynamic> list => list,
+      final Map<dynamic, dynamic> map when map['sites'] is List<dynamic> =>
+        map['sites'] as List<dynamic>,
+      _ => const <dynamic>[],
+    };
+
+    final sources = <ExtensionSource>[];
+    for (final item in rawSites.whereType<Map<dynamic, dynamic>>()) {
+      final map = Map<String, dynamic>.from(item);
+      if (map['isBroken'] == true) continue;
+
+      final contentType = (map['contentType'] ?? 'MANGA').toString().toUpperCase();
+      if (contentType.contains('VIDEO')) continue;
+
+      final name = map['name']?.toString().trim() ?? '';
+      if (name.isEmpty) continue;
+      final lang = map['lang']?.toString().trim();
+      final siteUrl = map['url']?.toString().trim();
+      final slug = name
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), '');
+      final sourceId = 'kotatsu_${slug.isEmpty ? name.hashCode : slug}';
+
+      sources.add(
+        ExtensionSource(
+          id: sourceId,
+          engineId: id,
+          name: name,
+          mediaType: MediaType.manga,
+          lang: (lang == null || lang.isEmpty) ? 'all' : lang,
+          version: '1.0.0',
+          baseUrl: siteUrl,
+          iconUrl: map['icon']?.toString(),
+          repoUrl: repoUrl,
+          isNsfw: contentType.contains('HENTAI'),
+          isInstalled: false,
+          metadata: {
+            'contentType': contentType,
+            'sourceKind': 'json_site',
+          },
+        ),
+      );
+    }
     return sources;
   }
 
   @override
   Future<List<ExtensionSource>> fetchInstalled({MediaType? mediaType}) async {
     if (mediaType != null && mediaType != MediaType.manga) return const [];
+    final installed = <ExtensionSource>[];
     final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
-    if (!await jarFile.exists()) return const [];
-
-    final transport = await _ctx.runtimes.acquireTransport('jvm');
-    final raw = await transport.invoke('kotatsuLoadExtensions', {
-      'folderPath': _extDir!.path,
-    });
-    return _parseSources(raw, installed: true);
+    if (await jarFile.exists()) {
+      final transport = await _ctx.runtimes.acquireTransport('jvm');
+      final raw = await transport.invoke('kotatsuLoadExtensions', {
+        'folderPath': _extDir!.path,
+      });
+      installed.addAll(_parseSources(raw, installed: true));
+    }
+    final savedJsonSites = await _repoStore!.loadCachedCatalog('installed');
+    installed.addAll(savedJsonSites);
+    return installed;
   }
 
   List<ExtensionSource> _parseSources(dynamic raw, {required bool installed}) {
@@ -172,13 +276,26 @@ class KotatsuEngine extends ExtensionEngine {
     ExtensionSource source, {
     void Function(double progress)? onProgress,
   }) async {
-    // Kotatsu parsers are bundled in plugin.jar managed via addRepository.
+    if (source.metadata['sourceKind'] == 'json_site') {
+      final existing = await _repoStore!.loadCachedCatalog('installed');
+      final updated = [
+        ...existing.where((s) => s.id != source.id),
+        source.copyWith(isInstalled: true),
+      ];
+      await _repoStore!.saveCachedCatalog(updated, 'installed');
+    }
     onProgress?.call(1.0);
   }
 
   @override
   Future<void> uninstall(ExtensionSource source) async {
-    // Individual Kotatsu parsers live inside the shared plugin.jar.
+    if (source.metadata['sourceKind'] == 'json_site') {
+      final existing = await _repoStore!.loadCachedCatalog('installed');
+      await _repoStore!.saveCachedCatalog(
+        existing.where((s) => s.id != source.id).toList(),
+        'installed',
+      );
+    }
   }
 
   @override

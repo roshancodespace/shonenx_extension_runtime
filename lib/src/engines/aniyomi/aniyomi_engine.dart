@@ -88,6 +88,7 @@ class AniyomiEngine extends ExtensionEngine {
     if (!repos.contains(repo)) {
       await _repoStore!.saveRepositories([...repos, repo]);
     }
+    await _repoStore!.clearCachedCatalog();
     return repo;
   }
 
@@ -97,6 +98,7 @@ class AniyomiEngine extends ExtensionEngine {
     final repos = await getRepositories();
     final updated = repos.where((r) => r.url != normalized && r.url != url).toList();
     await _repoStore!.saveRepositories(updated);
+    await _repoStore!.clearCachedCatalog();
   }
 
   @override
@@ -112,7 +114,10 @@ class AniyomiEngine extends ExtensionEngine {
     }
 
     final repos = await getRepositories();
-    if (repos.isEmpty) return const [];
+    if (repos.isEmpty) {
+      await _repoStore!.clearCachedCatalog();
+      return const [];
+    }
 
     final parser = TachiyomiRepoParser(_ctx.httpClient);
     final all = <ExtensionSource>[];

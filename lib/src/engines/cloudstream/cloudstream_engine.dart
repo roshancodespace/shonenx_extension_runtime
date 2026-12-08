@@ -87,6 +87,7 @@ class CloudStreamEngine extends ExtensionEngine {
     if (!repos.contains(repo)) {
       await _repoStore!.saveRepositories([...repos, repo]);
     }
+    await _repoStore!.clearCachedCatalog();
     return repo;
   }
 
@@ -97,6 +98,7 @@ class CloudStreamEngine extends ExtensionEngine {
     await _repoStore!.saveRepositories(
       repos.where((r) => r.url != normalized && r.url != url).toList(),
     );
+    await _repoStore!.clearCachedCatalog();
   }
 
   @override
@@ -113,7 +115,10 @@ class CloudStreamEngine extends ExtensionEngine {
     }
 
     final repos = await getRepositories();
-    if (repos.isEmpty) return const [];
+    if (repos.isEmpty) {
+      await _repoStore!.clearCachedCatalog();
+      return const [];
+    }
 
     final all = <ExtensionSource>[];
     for (final repo in repos) {
@@ -218,7 +223,9 @@ class CloudStreamEngine extends ExtensionEngine {
       final avail = availByInternal[internalName.toLowerCase()];
       final version = map['version']?.toString() ?? avail?.version ?? '1.0.0';
       return ExtensionSource(
-        id: (map['id'] ?? map['apiName'] ?? internalName).toString(),
+        id: (map['id'] ?? avail?.id ?? (internalName.isNotEmpty ? internalName : map['apiName']))
+            .toString()
+            .toLowerCase(),
         engineId: id,
         name: map['name']?.toString() ?? internalName,
         mediaType: MediaType.anime,

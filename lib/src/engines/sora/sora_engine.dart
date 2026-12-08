@@ -82,6 +82,7 @@ class SoraEngine extends ExtensionEngine {
     if (!repos.contains(repo)) {
       await _repoStore!.saveRepositories([...repos, repo]);
     }
+    await _repoStore!.clearCachedCatalog();
     return repo;
   }
 
@@ -91,6 +92,7 @@ class SoraEngine extends ExtensionEngine {
     await _repoStore!.saveRepositories(
       repos.where((r) => r.url != url).toList(),
     );
+    await _repoStore!.clearCachedCatalog();
   }
 
   @override
@@ -106,7 +108,10 @@ class SoraEngine extends ExtensionEngine {
     }
 
     final repos = await getRepositories();
-    if (repos.isEmpty) return const [];
+    if (repos.isEmpty) {
+      await _repoStore!.clearCachedCatalog();
+      return const [];
+    }
 
     final all = <ExtensionSource>[];
     for (final repo in repos) {
