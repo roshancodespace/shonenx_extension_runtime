@@ -103,14 +103,18 @@ internal object ExtensionLoader {
             }
 
             if (!path.isNullOrBlank()) {
-                val externalDir = File(path, "exts_manga")
+                val subDir = File(path, "exts_manga")
+                val externalDir = if (subDir.exists()) subDir else File(path)
                 if (externalDir.exists() && externalDir.absolutePath != privateDir.absolutePath) {
                     val externalApks = externalDir.listFiles()?.filter { it.isFile && it.extension == "apk" } ?: emptyList()
                     val externalNames = externalApks.map { it.name }.toSet()
                     privateDir.listFiles()?.forEach { if (it.name !in externalNames) it.delete() }
                     for (src in externalApks) {
                         val dst = File(privateDir, src.name)
-                        if (dst.exists() && dst.length() == src.length()) continue
+                        if (dst.exists() && dst.length() == src.length()) {
+                            dst.setReadOnly()
+                            continue
+                        }
                         val tmp = File(privateDir, "${src.name}.tmp")
                         tmp.outputStream().use { out ->
                             src.inputStream().use { it.copyTo(out) }
