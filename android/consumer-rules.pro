@@ -1,0 +1,1 @@
+-keep class dev.shonenx.extension_framework.** { *; }

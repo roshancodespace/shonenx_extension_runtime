@@ -11,15 +11,7 @@
 - `android.permission.REQUEST_INSTALL_PACKAGES` / `android.permission.REQUEST_DELETE_PACKAGES` — optional; only needed if your app delegates extension APK installation/uninstallation to the Android package installer rather than loading `.apk`/`.jar`/`.cs3` files from app storage.
 
 ### R8 / ProGuard (Release Builds)
-When `isMinifyEnabled = true` in your app's `android/app/build.gradle(.kts)`, `DexClassLoader` delegates parent-first to `base.apk`'s classloader. If R8 strips Kotlin stdlib or coroutine members (such as `kotlin.Result$Companion`) from `base.apk`, dynamically loaded extensions will fail with `NoSuchFieldError` or `NoSuchMethodError`.
-
-Add these rules to your app's `android/app/proguard-rules.pro`:
-
-```proguard
--keep class dev.shonenx.extension_framework.** { *; }
--keep class kotlin.** { *; }
--keep class kotlinx.** { *; }
-```
+`ExtensionFrameworkPlugin` loads `extension_runtime_host.apk` via `DexClassLoader` isolated from `base.apk`'s application classloader (delegating only to the system/boot classloader), and the plugin ships its own `consumer-rules.pro` keeping `dev.shonenx.extension_framework.**`. Consumer apps can safely enable `isMinifyEnabled = true` and `isShrinkResources = true` without keeping `kotlin.**`, `kotlinx.**`, `okio.**`, or `androidx.**` in `base.apk`.
 
 ## iOS
 - **Deployment Target**: iOS **13.0+**

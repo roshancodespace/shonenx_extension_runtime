@@ -145,11 +145,14 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
         apkFile.setReadOnly()
 
         val optDir = File(ctx.codeCacheDir, "ext_fw_dex").apply { mkdirs() }
+        // Isolate runtime host from base.apk's R8-minified/versioned classes by delegating
+        // only to the boot/framework classloader (android.*, java.*, etc.).
+        val parentClassLoader = ctx.classLoader.parent ?: Context::class.java.classLoader
         val loader = DexClassLoader(
             apkFile.absolutePath,
             optDir.absolutePath,
             null,
-            ctx.classLoader,
+            parentClassLoader,
         )
         val clazz = loader.loadClass("com.anymex.runtimehost.RuntimeBridge")
         val instance = clazz.getField("INSTANCE").get(null)
