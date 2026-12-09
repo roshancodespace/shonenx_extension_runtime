@@ -35,10 +35,7 @@ class CloudStreamEngine extends ExtensionEngine {
   String? get iconUrl => 'https://static.everythingmoe.com/icons/cloudstream.png';
 
   @override
-  Set<MediaType> get supportedMediaTypes => const {
-        MediaType.anime,
-        MediaType.video,
-      };
+  Set<MediaType> get supportedMediaTypes => const {MediaType.video};
 
   @override
   Set<HostPlatform> get supportedPlatforms => const {
@@ -127,7 +124,7 @@ class CloudStreamEngine extends ExtensionEngine {
     final all = <ExtensionSource>[];
     for (final repo in repos) {
       try {
-        final sources = await _fetchRepoPlugins(repo.url, repo.mediaTypes);
+        final sources = await _fetchRepoPlugins(repo.url);
         all.addAll(sources);
       } catch (e) {
         _ctx.logger.warning(id, 'Failed to fetch CloudStream repo ${repo.url}: $e');
@@ -140,10 +137,7 @@ class CloudStreamEngine extends ExtensionEngine {
         : all.where((s) => s.mediaType == mediaType).toList();
   }
 
-  Future<List<ExtensionSource>> _fetchRepoPlugins(
-    String repoUrl,
-    Set<MediaType> repoMediaTypes,
-  ) async {
+  Future<List<ExtensionSource>> _fetchRepoPlugins(String repoUrl) async {
     final res = await _ctx.httpClient
         .get(Uri.parse(repoUrl))
         .timeout(const Duration(seconds: 20));
@@ -153,7 +147,7 @@ class CloudStreamEngine extends ExtensionEngine {
 
     final decoded = jsonDecode(res.body);
     if (decoded is List) {
-      return _parsePluginList(decoded, repoUrl, repoMediaTypes);
+      return _parsePluginList(decoded, repoUrl);
     }
     if (decoded is Map && decoded['pluginLists'] is List) {
       final results = <ExtensionSource>[];
@@ -166,7 +160,7 @@ class CloudStreamEngine extends ExtensionEngine {
             if (subRes.statusCode == 200) {
               final subDecoded = jsonDecode(subRes.body);
               if (subDecoded is List) {
-                results.addAll(_parsePluginList(subDecoded, repoUrl, repoMediaTypes));
+                results.addAll(_parsePluginList(subDecoded, repoUrl));
               }
             }
           } catch (e) {
@@ -185,36 +179,7 @@ class CloudStreamEngine extends ExtensionEngine {
     return trimmed.replaceAll('%size%', '128');
   }
 
-  static MediaType _resolvePluginMediaType(
-    Map<String, dynamic> map,
-    Set<MediaType> repoMediaTypes,
-  ) {
-    final rawTypes = map['tvTypes'];
-    if (rawTypes is List && rawTypes.isNotEmpty) {
-      final types = rawTypes.map((e) => e.toString().toLowerCase()).toList();
-      final hasAnime = types.any((t) => t.contains('anime') || t == 'ova');
-      final hasNonAnimeVideo =
-          types.any((t) => !t.contains('anime') && t != 'ova');
-      if (hasNonAnimeVideo && !hasAnime) return MediaType.video;
-      if (hasAnime && !hasNonAnimeVideo) return MediaType.anime;
-      if (hasAnime && hasNonAnimeVideo) {
-        return repoMediaTypes.contains(MediaType.video) &&
-                !repoMediaTypes.contains(MediaType.anime)
-            ? MediaType.video
-            : MediaType.anime;
-      }
-    }
-    return repoMediaTypes.contains(MediaType.anime) &&
-            !repoMediaTypes.contains(MediaType.video)
-        ? MediaType.anime
-        : MediaType.video;
-  }
-
-  List<ExtensionSource> _parsePluginList(
-    List<dynamic> list,
-    String repoUrl,
-    Set<MediaType> repoMediaTypes,
-  ) {
+  List<ExtensionSource> _parsePluginList(List<dynamic> list, String repoUrl) {
     return list.whereType<Map<dynamic, dynamic>>().map((raw) {
       final map = Map<String, dynamic>.from(raw);
       final name = map['name']?.toString() ?? '';
@@ -226,7 +191,7 @@ class CloudStreamEngine extends ExtensionEngine {
         id: (map['id'] ?? internalName).toString().toLowerCase(),
         engineId: id,
         name: name,
-        mediaType: _resolvePluginMediaType(map, repoMediaTypes),
+        mediaType: MediaType.video,
         lang: lang.isEmpty ? 'all' : lang,
         version: version,
         baseUrl: map['baseUrl']?.toString(),
@@ -335,7 +300,7 @@ class CloudStreamEngine extends ExtensionEngine {
           id: idStr,
           engineId: id,
           name: rawName.isNotEmpty ? rawName : (resolvedMeta?.name ?? internalName),
-          mediaType: resolvedMeta?.mediaType ?? MediaType.video,
+          mediaType: MediaType.video,
           lang: map['language']?.toString() ??
               map['lang']?.toString() ??
               resolvedMeta?.lang ??

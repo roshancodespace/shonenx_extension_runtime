@@ -95,11 +95,11 @@ public final class ShonenxExtensionRuntimePlugin: NSObject, FlutterPlugin {
     FlutterError(code: "INVALID_ARGS", message: "Missing \(field)", details: nil)
   }
 
-  private static func flutterError(_ code: String, _ error: NSError) -> FlutterError {
+  private static func flutterError(_ code: String, _ error: Error) -> FlutterError {
     FlutterError(code: code, message: error.localizedDescription, details: nil)
   }
 
-  private static func finish(_ result: @escaping FlutterResult, error: NSError?, ok: Any?) {
+  private static func finish(_ result: @escaping FlutterResult, error: Error?, ok: Any?) {
     if let error {
       result(flutterError("EMBEDDED_JVM_ERROR", error))
     } else {
