@@ -31,7 +31,6 @@ Runs extension runtime JARs in-process on iOS using a lazily loaded, interpreter
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     'CLANG_CXX_LANGUAGE_STANDARD' => 'gnu++20',
-    'SWIFT_OBJC_BRIDGING_HEADER' => '$(PODS_TARGET_SRCROOT)/shonenx_embedded_jvm/include/EmbeddedJvm.h',
     'HEADER_SEARCH_PATHS' =>
       '$(inherited) "$(PODS_TARGET_SRCROOT)/shonenx_embedded_jvm/include" "$(PODS_TARGET_SRCROOT)/shonenx_embedded_jvm/jdk"',
     'HEADER_SEARCH_PATHS[sdk=iphoneos*]' =>
