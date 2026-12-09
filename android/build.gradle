@@ -1,5 +1,5 @@
 group 'dev.shonenx.extension_framework'
-version '0.1.0'
+version '0.1.7'
 
 buildscript {
     ext.kotlin_version = '1.9.24'
