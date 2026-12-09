@@ -85,15 +85,29 @@ class TachiyomiModelMapper {
     final rawEpisodes = (map['episodes'] ?? map['chapters'] ?? const []) as List<dynamic>;
     final episodes = rawEpisodes.whereType<Map<dynamic, dynamic>>().map((e) {
       final ep = Map<String, dynamic>.from(e);
-      final numRaw = ep['episode_number'] ?? ep['chapter_number'];
+      final numRaw =
+          ep['episode_number'] ?? ep['chapter_number'] ?? ep['episodeNumber'];
+      final seasonRaw = ep['season'] ?? ep['season_number'];
+      final parsedSeason = seasonRaw is num
+          ? seasonRaw.toInt()
+          : (seasonRaw != null ? int.tryParse('$seasonRaw') : null);
+      final dateRaw = ep['date_upload'] ?? ep['dateUpload'];
+      final parsedDate = dateRaw is int
+          ? dateRaw
+          : (dateRaw != null ? int.tryParse('$dateRaw') : null);
+      final rawScanlator =
+          (ep['scanlator'] ?? ep['episodeGroup'])?.toString().trim();
       return MediaEpisode(
         url: ep['url']?.toString() ?? '',
         name: ep['name']?.toString() ?? '',
         number: numRaw is num
             ? numRaw.toDouble()
             : (numRaw != null ? double.tryParse('$numRaw') : null),
-        dateUpload: ep['date_upload'] is int ? ep['date_upload'] as int : null,
-        scanlator: ep['scanlator']?.toString(),
+        season: (parsedSeason != null && parsedSeason > 0) ? parsedSeason : null,
+        dateUpload: parsedDate,
+        scanlator: (rawScanlator != null && rawScanlator.isNotEmpty)
+            ? rawScanlator
+            : null,
         description: ep['description']?.toString(),
       );
     }).toList();

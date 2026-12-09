@@ -429,16 +429,19 @@ fun episodeToMap(
     additionalExtra: Map<String, Any?> = emptyMap()
 ): Map<String, Any?> {
     val rawNum = ep.episode?.toDouble() ?: fallbackNumber.toDouble()
+    val episodeGroup = additionalExtra["episodeGroup"]?.toString()?.takeIf { it.isNotBlank() }
+    val scanlator = episodeGroup ?: ep.season?.takeIf { it > 0 }?.let { "Season $it" }
     val topLevel = mapOf(
         "name" to ep.name,
         "url" to ep.data,              
         "episodeNumber" to rawNum,     
+        "season" to ep.season,
         "thumbnail" to ep.posterUrl,
         "description" to ep.description,
         "dateUpload" to ep.date?.toString(),
-        "scanlator" to null,
+        "scanlator" to scanlator,
         "filler" to false,
     )
-    val usedKeys = setOf("name", "data", "episode", "posterUrl", "description", "date")
+    val usedKeys = setOf("name", "data", "episode", "season", "posterUrl", "description", "date")
     return ep.withExtraData(topLevel, usedKeys, additionalExtra)
 }

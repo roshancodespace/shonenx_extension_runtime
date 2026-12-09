@@ -73,6 +73,7 @@ class MediaEpisode {
   final String url;
   final String name;
   final double? number;
+  final int? season;
   final int? dateUpload;
   final String? scanlator;
   final String? description;
@@ -82,6 +83,7 @@ class MediaEpisode {
     required this.url,
     required this.name,
     this.number,
+    this.season,
     this.dateUpload,
     this.scanlator,
     this.description,
@@ -92,6 +94,7 @@ class MediaEpisode {
         'url': url,
         'name': name,
         if (number != null) 'episode_number': number,
+        if (season != null) 'season': season,
         if (dateUpload != null) 'date_upload': dateUpload,
         if (scanlator != null) 'scanlator': scanlator,
         if (description != null) 'description': description,
