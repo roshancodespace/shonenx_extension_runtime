@@ -5,10 +5,19 @@ plugins {
 
 allprojects {
     repositories {
+        maven {
+            url = uri("https://jitpack.io")
+            content {
+                includeGroupByRegex("com\\.github\\..*")
+            }
+        }
         maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
-        mavenCentral()
+        mavenCentral {
+            content {
+                excludeGroupByRegex("com\\.github\\..*")
+            }
+        }
         google()
-        maven { url = uri("https://jitpack.io") }
     }
 }
 
