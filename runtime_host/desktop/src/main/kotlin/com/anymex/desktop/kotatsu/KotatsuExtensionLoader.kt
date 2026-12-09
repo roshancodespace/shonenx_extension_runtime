@@ -197,12 +197,12 @@ object KotatsuExtensionLoader {
                 1
             )
 
-            fun stubNull(name: String, desc: String) {
+            fun stubNull(name: String, desc: String, maxLocals: Int = 4) {
                 cw.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, name, desc, null, null).apply {
                     visitCode()
                     visitInsn(org.objectweb.asm.Opcodes.ACONST_NULL)
                     visitInsn(org.objectweb.asm.Opcodes.ARETURN)
-                    visitMaxs(1, 4)
+                    visitMaxs(1, maxLocals)
                     visitEnd()
                 }
             }
@@ -212,6 +212,11 @@ object KotatsuExtensionLoader {
             stubNull(
                 "evaluateJs",
                 "(Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+            )
+            stubNull(
+                "evaluateJs",
+                "(Ljava/lang/String;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                maxLocals = 6
             )
             stubNull("newLinkResolver", "(Lokhttp3/HttpUrl;)Lorg/skepsun/kototoro/parsers/util/LinkResolver;")
             stubNull(

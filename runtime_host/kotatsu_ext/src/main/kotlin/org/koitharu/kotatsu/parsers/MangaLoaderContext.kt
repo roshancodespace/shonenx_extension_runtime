@@ -47,6 +47,9 @@ public abstract class MangaLoaderContext {
 	 */
 	public abstract suspend fun evaluateJs(baseUrl: String, script: String): String?
 
+	public open suspend fun evaluateJs(baseUrl: String, script: String, timeout: Long): String? =
+		evaluateJs(baseUrl, script)
+
 	/**
 	 * Open [url] in browser for some external action (e.g. captcha solving or non cookie-based authorization)
 	 */

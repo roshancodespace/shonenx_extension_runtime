@@ -130,7 +130,8 @@ class AniyomiEngine extends ExtensionEngine {
             'Aniyomi: ': MediaType.anime,
             'Tachiyomi: ': MediaType.manga,
           },
-          defaultMediaType: MediaType.anime,
+          defaultMediaType:
+              repo.mediaTypes.length == 1 ? repo.mediaTypes.first : MediaType.anime,
         );
         for (final entry in entries) {
           all.add(entry.toExtensionSource(engineId: id));

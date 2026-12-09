@@ -111,7 +111,11 @@ class CloudStreamEngine extends ExtensionEngine {
     }
     if (!forceRefresh) {
       final cached = await _repoStore!.loadCachedCatalog();
-      if (cached.isNotEmpty) return cached;
+      if (cached.isNotEmpty) {
+        return mediaType == null
+            ? cached
+            : cached.where((s) => s.mediaType == mediaType).toList();
+      }
     }
 
     final repos = await getRepositories();
@@ -123,7 +127,7 @@ class CloudStreamEngine extends ExtensionEngine {
     final all = <ExtensionSource>[];
     for (final repo in repos) {
       try {
-        final sources = await _fetchRepoPlugins(repo.url);
+        final sources = await _fetchRepoPlugins(repo.url, repo.mediaTypes);
         all.addAll(sources);
       } catch (e) {
         _ctx.logger.warning(id, 'Failed to fetch CloudStream repo ${repo.url}: $e');
@@ -131,10 +135,15 @@ class CloudStreamEngine extends ExtensionEngine {
     }
 
     await _repoStore!.saveCachedCatalog(all);
-    return all;
+    return mediaType == null
+        ? all
+        : all.where((s) => s.mediaType == mediaType).toList();
   }
 
-  Future<List<ExtensionSource>> _fetchRepoPlugins(String repoUrl) async {
+  Future<List<ExtensionSource>> _fetchRepoPlugins(
+    String repoUrl,
+    Set<MediaType> repoMediaTypes,
+  ) async {
     final res = await _ctx.httpClient
         .get(Uri.parse(repoUrl))
         .timeout(const Duration(seconds: 20));
@@ -144,7 +153,7 @@ class CloudStreamEngine extends ExtensionEngine {
 
     final decoded = jsonDecode(res.body);
     if (decoded is List) {
-      return _parsePluginList(decoded, repoUrl);
+      return _parsePluginList(decoded, repoUrl, repoMediaTypes);
     }
     if (decoded is Map && decoded['pluginLists'] is List) {
       final results = <ExtensionSource>[];
@@ -157,7 +166,7 @@ class CloudStreamEngine extends ExtensionEngine {
             if (subRes.statusCode == 200) {
               final subDecoded = jsonDecode(subRes.body);
               if (subDecoded is List) {
-                results.addAll(_parsePluginList(subDecoded, repoUrl));
+                results.addAll(_parsePluginList(subDecoded, repoUrl, repoMediaTypes));
               }
             }
           } catch (e) {
@@ -176,7 +185,36 @@ class CloudStreamEngine extends ExtensionEngine {
     return trimmed.replaceAll('%size%', '128');
   }
 
-  List<ExtensionSource> _parsePluginList(List<dynamic> list, String repoUrl) {
+  static MediaType _resolvePluginMediaType(
+    Map<String, dynamic> map,
+    Set<MediaType> repoMediaTypes,
+  ) {
+    final rawTypes = map['tvTypes'];
+    if (rawTypes is List && rawTypes.isNotEmpty) {
+      final types = rawTypes.map((e) => e.toString().toLowerCase()).toList();
+      final hasAnime = types.any((t) => t.contains('anime') || t == 'ova');
+      final hasNonAnimeVideo =
+          types.any((t) => !t.contains('anime') && t != 'ova');
+      if (hasNonAnimeVideo && !hasAnime) return MediaType.video;
+      if (hasAnime && !hasNonAnimeVideo) return MediaType.anime;
+      if (hasAnime && hasNonAnimeVideo) {
+        return repoMediaTypes.contains(MediaType.video) &&
+                !repoMediaTypes.contains(MediaType.anime)
+            ? MediaType.video
+            : MediaType.anime;
+      }
+    }
+    return repoMediaTypes.contains(MediaType.anime) &&
+            !repoMediaTypes.contains(MediaType.video)
+        ? MediaType.anime
+        : MediaType.video;
+  }
+
+  List<ExtensionSource> _parsePluginList(
+    List<dynamic> list,
+    String repoUrl,
+    Set<MediaType> repoMediaTypes,
+  ) {
     return list.whereType<Map<dynamic, dynamic>>().map((raw) {
       final map = Map<String, dynamic>.from(raw);
       final name = map['name']?.toString() ?? '';
@@ -188,7 +226,7 @@ class CloudStreamEngine extends ExtensionEngine {
         id: (map['id'] ?? internalName).toString().toLowerCase(),
         engineId: id,
         name: name,
-        mediaType: MediaType.anime,
+        mediaType: _resolvePluginMediaType(map, repoMediaTypes),
         lang: lang.isEmpty ? 'all' : lang,
         version: version,
         baseUrl: map['baseUrl']?.toString(),
@@ -297,7 +335,7 @@ class CloudStreamEngine extends ExtensionEngine {
           id: idStr,
           engineId: id,
           name: rawName.isNotEmpty ? rawName : (resolvedMeta?.name ?? internalName),
-          mediaType: MediaType.anime,
+          mediaType: resolvedMeta?.mediaType ?? MediaType.video,
           lang: map['language']?.toString() ??
               map['lang']?.toString() ??
               resolvedMeta?.lang ??
@@ -323,7 +361,9 @@ class CloudStreamEngine extends ExtensionEngine {
         ),
       );
     }
-    return results;
+    return mediaType == null
+        ? results
+        : results.where((s) => s.mediaType == mediaType).toList();
   }
 
   @override

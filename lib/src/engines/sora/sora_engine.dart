@@ -153,6 +153,14 @@ class SoraEngine extends ExtensionEngine {
       final mediaType = switch (rawType) {
         _ when rawType.contains('manga') => MediaType.manga,
         _ when rawType.contains('novel') => MediaType.novel,
+        _
+            when rawType.contains('video') ||
+                rawType.contains('movie') ||
+                rawType.contains('tv') ||
+                rawType.contains('series') ||
+                rawType.contains('drama') ||
+                rawType.contains('show') =>
+          MediaType.video,
         _ => MediaType.anime,
       };
       final scriptUrl = (map['scriptUrl'] ?? map['scriptURL'])?.toString();
