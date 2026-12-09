@@ -11,7 +11,15 @@
 - `android.permission.REQUEST_INSTALL_PACKAGES` / `android.permission.REQUEST_DELETE_PACKAGES` — optional; only needed if your app delegates extension APK installation/uninstallation to the Android package installer rather than loading `.apk`/`.jar`/`.cs3` files from app storage.
 
 ### R8 / ProGuard (Release Builds)
-`ExtensionFrameworkPlugin` loads `extension_runtime_host.apk` via `DexClassLoader` isolated from `base.apk`'s application classloader (delegating only to the system/boot classloader), and the plugin ships its own `consumer-rules.pro` keeping `dev.shonenx.extension_framework.**`. Consumer apps can safely enable `isMinifyEnabled = true` and `isShrinkResources = true` without keeping `kotlin.**`, `kotlinx.**`, `okio.**`, or `androidx.**` in `base.apk`.
+`ExtensionFrameworkPlugin` loads `extension_runtime_host.apk` via `DexClassLoader` isolated from `base.apk`'s application classloader (delegating only to the system/boot classloader), and the plugin ships its own `consumer-rules.pro` keeping `dev.shonenx.extension_framework.**`. Consumer apps can safely enable `isMinifyEnabled = true` and `isShrinkResources = true` without keeping `kotlin.**`, `kotlinx.**`, `okio.**`, or `androidx.**` for this plugin.
+
+> **Note:** If your host app or other plugins pull in `androidx.work` (WorkManager) or `androidx.room`, R8 can strip `WorkDatabase_Impl` (instantiated via reflection by `InitializationProvider` at startup). In that case, keep those classes in your app's `android/app/proguard-rules.pro`:
+> ```proguard
+> -keep class androidx.startup.** { *; }
+> -keep class androidx.work.** { *; }
+> -keep class androidx.room.** { *; }
+> -keep class * extends androidx.room.RoomDatabase { *; }
+> ```
 
 ## iOS
 - **Deployment Target**: iOS **13.0+**
