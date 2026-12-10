@@ -20,6 +20,7 @@ class RepoExtensionEntry {
   final String repoUrl;
   final String iconUrl;
   final String? apkUrl;
+  final String? jarUrl;
 
   const RepoExtensionEntry({
     required this.id,
@@ -33,6 +34,7 @@ class RepoExtensionEntry {
     required this.iconUrl,
     this.apkName,
     this.apkUrl,
+    this.jarUrl,
   });
 
   ExtensionSource toExtensionSource({required String engineId}) {
@@ -50,6 +52,7 @@ class RepoExtensionEntry {
       metadata: {
         'pkgName': pkgName,
         if (apkName != null) 'apkName': apkName,
+        if (jarUrl != null && jarUrl!.isNotEmpty) 'jarUrl': jarUrl,
       },
     );
   }
@@ -129,18 +132,17 @@ class TachiyomiRepoParser {
     }
 
     final lower = indexUrl.toLowerCase();
-    if (lower.endsWith('.pb.gz')) {
-      final decoded = gzip.decode(response.bodyBytes);
+    if (lower.endsWith('.pb.gz') || lower.endsWith('.pb')) {
+      var bytes = _gunzipIfNeeded(response.bodyBytes);
+      final redirectUrl = _protobufExtensionListUrl(bytes);
+      if (redirectUrl != null && redirectUrl.isNotEmpty) {
+        final redirectRes = await _fetchBytes(redirectUrl);
+        if (redirectRes != null) {
+          bytes = _gunzipIfNeeded(redirectRes);
+        }
+      }
       return parseProtobuf(
-        Uint8List.fromList(decoded),
-        repoUrl: indexUrl,
-        prefixes: prefixes,
-        defaultMediaType: defaultMediaType,
-      );
-    }
-    if (lower.endsWith('.pb')) {
-      return parseProtobuf(
-        response.bodyBytes,
+        bytes,
         repoUrl: indexUrl,
         prefixes: prefixes,
         defaultMediaType: defaultMediaType,
@@ -153,6 +155,24 @@ class TachiyomiRepoParser {
       prefixes: prefixes,
       defaultMediaType: defaultMediaType,
     );
+  }
+
+  Future<Uint8List?> _fetchBytes(String url) async {
+    try {
+      final res = await _client
+          .get(Uri.parse(url))
+          .timeout(const Duration(seconds: 20));
+      if (res.statusCode == 200) return res.bodyBytes;
+    } catch (_) {}
+    final fallback = cdnFallbackUrl(url);
+    if (fallback == null) return null;
+    try {
+      final res = await _client
+          .get(Uri.parse(fallback))
+          .timeout(const Duration(seconds: 20));
+      if (res.statusCode == 200) return res.bodyBytes;
+    } catch (_) {}
+    return null;
   }
 
   /// Parses a JSON `index.min.json` / `index.json` payload.
@@ -172,8 +192,10 @@ class TachiyomiRepoParser {
       if (item is! Map) continue;
       final map = Map<String, dynamic>.from(item);
       final rawName = map['name']?.toString() ?? '';
-      final (displayName, mediaType) = _stripPrefix(
+      final pkg = map['pkg']?.toString() ?? '';
+      final (displayName, mediaType) = _inferNameAndMediaType(
         rawName,
+        pkg,
         prefixes,
         defaultMediaType,
       );
@@ -182,7 +204,6 @@ class TachiyomiRepoParser {
       final firstId = (sourcesList is List && sourcesList.isNotEmpty)
           ? (sourcesList.first['id']?.toString() ?? '')
           : '';
-      final pkg = map['pkg']?.toString() ?? '';
       final apk = map['apk']?.toString();
 
       entries.add(
@@ -204,55 +225,118 @@ class TachiyomiRepoParser {
     return entries;
   }
 
-  /// Parses a binary `.pb` protobuf repository payload.
+  static const int _pbContentWarningMixed = 2;
+  static const int _pbStoreExtensionList = 101;
+  static const int _pbStoreExtensionListUrl = 102;
+  static const int _pbListExtensions = 1;
+  static const int _pbExtName = 1;
+  static const int _pbExtPackageName = 2;
+  static const int _pbExtResources = 3;
+  static const int _pbExtVersionCode = 5;
+  static const int _pbExtVersionName = 6;
+  static const int _pbExtContentWarning = 7;
+  static const int _pbExtSources = 8;
+  static const int _pbResApkUrl = 1;
+  static const int _pbResIconUrl = 2;
+  static const int _pbResJarUrl = 501;
+  static const int _pbSourceId = 1;
+  static const int _pbSourceLanguage = 3;
+
+  static Uint8List _gunzipIfNeeded(Uint8List bytes) {
+    if (bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
+      return Uint8List.fromList(gzip.decode(bytes));
+    }
+    return bytes;
+  }
+
+  static String? _protobufExtensionListUrl(Uint8List bytes) {
+    try {
+      final store = _ProtoMessage.decode(bytes);
+      if (store.readMessage(_pbStoreExtensionList) != null) return null;
+      return store.readString(_pbStoreExtensionListUrl);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Parses a binary `.pb` / `.pb.gz` protobuf repository payload.
   static List<RepoExtensionEntry> parseProtobuf(
     Uint8List bytes, {
     required String repoUrl,
     required Map<String, MediaType> prefixes,
     MediaType defaultMediaType = MediaType.manga,
   }) {
-    final root = _ProtoMessage.decode(bytes);
+    final store = _ProtoMessage.decode(_gunzipIfNeeded(bytes));
+    final list = store.readMessage(_pbStoreExtensionList);
+    if (list == null) return const [];
+
     final baseUrl = _repoBaseUrl(repoUrl);
     final entries = <RepoExtensionEntry>[];
 
-    for (final extMsg in root.readMessages(1)) {
-      final rawName = extMsg.readString(1) ?? '';
-      final (displayName, mediaType) = _stripPrefix(
+    for (final extMsg in list.readMessages(_pbListExtensions)) {
+      final rawName = extMsg.readString(_pbExtName) ?? '';
+      final pkg = extMsg.readString(_pbExtPackageName) ?? '';
+      final (displayName, mediaType) = _inferNameAndMediaType(
         rawName,
+        pkg,
         prefixes,
         defaultMediaType,
       );
-      final pkg = extMsg.readString(2) ?? '';
-      final apk = extMsg.readString(3);
-      final lang = extMsg.readString(4) ?? 'all';
-      final version = extMsg.readString(5) ?? '0.0.1';
-      final nsfw = (extMsg.readInt(6) ?? 0) != 0;
-      final sourceMsgs = extMsg.readMessages(7);
-      final firstId = sourceMsgs.isNotEmpty
-          ? (sourceMsgs.first.readInt(1)?.toString() ?? '')
+
+      final resources = extMsg.readMessage(_pbExtResources);
+      final apkUrl = resources?.readString(_pbResApkUrl);
+      final rawIconUrl = resources?.readString(_pbResIconUrl) ?? '';
+      final jarUrl = resources?.readString(_pbResJarUrl);
+      final apkName = (apkUrl != null && apkUrl.isNotEmpty)
+          ? (Uri.tryParse(apkUrl)?.pathSegments.lastOrNull ??
+              apkUrl.split('/').last)
+          : null;
+
+      final entrySources = extMsg.readMessages(_pbExtSources);
+      final firstId = entrySources.isNotEmpty
+          ? (entrySources.first.readInt(_pbSourceId)?.toString() ?? '')
           : '';
+      final languages = <String>{
+        for (final s in entrySources)
+          if (s.readString(_pbSourceLanguage) case final l? when l.isNotEmpty)
+            l,
+      };
+      final lang = languages.length == 1 ? languages.first : 'all';
+
+      final versionName = extMsg.readString(_pbExtVersionName);
+      final versionCode = extMsg.readInt(_pbExtVersionCode);
+      final version = (versionName != null && versionName.isNotEmpty)
+          ? versionName
+          : (versionCode?.toString() ?? '0.0.1');
+
+      final warning = extMsg.readInt(_pbExtContentWarning) ?? 0;
+      final iconUrl = rawIconUrl.isNotEmpty
+          ? rawIconUrl
+          : (pkg.isNotEmpty ? '$baseUrl/icon/$pkg.png' : '');
 
       entries.add(
         RepoExtensionEntry(
           id: firstId.isNotEmpty ? firstId : pkg,
           name: displayName,
           pkgName: pkg,
-          apkName: apk,
+          apkName: apkName,
           lang: lang,
           version: version,
-          isNsfw: nsfw,
+          isNsfw: warning >= _pbContentWarningMixed,
           mediaType: mediaType,
           repoUrl: repoUrl,
-          iconUrl: '$baseUrl/icon/$pkg.png',
-          apkUrl: (apk != null && apk.isNotEmpty) ? '$baseUrl/apk/$apk' : null,
+          iconUrl: iconUrl,
+          apkUrl: (apkUrl != null && apkUrl.isNotEmpty) ? apkUrl : null,
+          jarUrl: (jarUrl != null && jarUrl.isNotEmpty) ? jarUrl : null,
         ),
       );
     }
     return entries;
   }
 
-  static (String, MediaType) _stripPrefix(
+  static (String, MediaType) _inferNameAndMediaType(
     String rawName,
+    String pkgName,
     Map<String, MediaType> prefixes,
     MediaType defaultType,
   ) {
@@ -260,6 +344,12 @@ class TachiyomiRepoParser {
       if (rawName.startsWith(entry.key)) {
         return (rawName.substring(entry.key.length), entry.value);
       }
+    }
+    if (pkgName.contains('.animeextension.')) {
+      return (rawName, MediaType.anime);
+    }
+    if (pkgName.contains('.extension.')) {
+      return (rawName, MediaType.manga);
     }
     return (rawName, defaultType);
   }
@@ -342,6 +432,13 @@ class _ProtoMessage {
     final v = list.last;
     if (v is! Uint8List) return null;
     return utf8.decode(v, allowMalformed: true);
+  }
+
+  _ProtoMessage? readMessage(int field) {
+    final list = fields[field];
+    if (list == null || list.isEmpty) return null;
+    final v = list.last;
+    return v is Uint8List ? _ProtoMessage.decode(v) : null;
   }
 
   List<_ProtoMessage> readMessages(int field) {

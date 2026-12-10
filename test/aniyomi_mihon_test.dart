@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:shonenx_extension_runtime/shonenx_extension_runtime.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -151,6 +152,130 @@ void main() {
     expect(entries[1].name, 'SampleManga');
     expect(entries[1].mediaType, MediaType.manga);
     expect(entries[1].isNsfw, isTrue);
+  });
+
+  test('TachiyomiRepoParser parses gzipped ExtensionStore index.pb', () {
+    List<int> varint(int value) {
+      final out = <int>[];
+      var v = value;
+      while (true) {
+        final b = v & 0x7f;
+        v = (v >> 7) & 0x01ffffffffffffff;
+        if (v == 0) {
+          out.add(b);
+          break;
+        }
+        out.add(b | 0x80);
+      }
+      return out;
+    }
+
+    List<int> bytesField(int field, List<int> payload) => [
+          ...varint((field << 3) | 2),
+          ...varint(payload.length),
+          ...payload,
+        ];
+
+    List<int> stringField(int field, String value) =>
+        bytesField(field, utf8.encode(value));
+
+    List<int> intField(int field, int value) => [
+          ...varint((field << 3) | 0),
+          ...varint(value),
+        ];
+
+    final resources = [
+      ...stringField(1, 'https://example.com/tachiyomi-en.foo-v1.6.1.apk'),
+      ...stringField(2, 'https://example.com/icon.png'),
+      ...stringField(501, 'https://example.com/tachiyomi-en.foo-v1.6.1.jar'),
+    ];
+    final source = [
+      ...intField(1, 9124545289),
+      ...stringField(3, 'en'),
+    ];
+    final ext = [
+      ...stringField(1, 'FooManga'),
+      ...stringField(2, 'eu.kanade.tachiyomi.extension.en.foo'),
+      ...bytesField(3, resources),
+      ...intField(5, 106001),
+      ...stringField(6, '1.6.1'),
+      ...intField(7, 2),
+      ...bytesField(8, source),
+    ];
+    final extList = bytesField(1, ext);
+    final store = Uint8List.fromList(bytesField(101, extList));
+    final gzipped = Uint8List.fromList(gzip.encode(store));
+
+    final entries = TachiyomiRepoParser.parseProtobuf(
+      gzipped,
+      repoUrl: 'https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb',
+      prefixes: const {
+        'Aniyomi: ': MediaType.anime,
+        'Tachiyomi: ': MediaType.manga,
+      },
+      defaultMediaType: MediaType.anime,
+    );
+
+    expect(entries, hasLength(1));
+    final entry = entries.first;
+    expect(entry.id, '9124545289');
+    expect(entry.name, 'FooManga');
+    expect(entry.pkgName, 'eu.kanade.tachiyomi.extension.en.foo');
+    expect(entry.lang, 'en');
+    expect(entry.version, '1.6.1');
+    expect(entry.isNsfw, isTrue);
+    expect(entry.mediaType, MediaType.manga);
+    expect(entry.iconUrl, 'https://example.com/icon.png');
+    expect(entry.apkUrl, 'https://example.com/tachiyomi-en.foo-v1.6.1.apk');
+    expect(entry.jarUrl, 'https://example.com/tachiyomi-en.foo-v1.6.1.jar');
+  });
+
+  test('AniyomiEngine migrates legacy mihon repos and apks on initialize', () async {
+    final tempDir = await Directory.systemTemp.createTemp('shonenx_migrate_');
+    try {
+      final storage = MemoryExtensionStorage();
+      await storage.setString(
+        'repos_mihon',
+        jsonEncode([
+          {
+            'engineId': 'mihon',
+            'url': 'https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb',
+            'mediaTypes': ['manga'],
+          },
+        ]),
+      );
+      final legacyDir = Directory('${tempDir.path}/extensions/mihon');
+      await legacyDir.create(recursive: true);
+      await File('${legacyDir.path}/sample.apk').writeAsString('apk');
+
+      final framework = await ExtensionFramework.initialize(
+        config: FrameworkConfig(
+          storageDirectory: tempDir,
+          storage: storage,
+          registerDefaultRuntimes: false,
+          engines: [AniyomiEngine()],
+        ),
+      );
+      try {
+        final aniyomi = framework.engines.require('aniyomi');
+        final repos = await aniyomi.getRepositories();
+        expect(repos, hasLength(1));
+        expect(repos.first.engineId, 'aniyomi');
+        expect(
+          repos.first.url,
+          'https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb',
+        );
+        expect(await storage.getString('repos_mihon'), isNull);
+        expect(
+          await File('${tempDir.path}/extensions/aniyomi/sample.apk').exists(),
+          isTrue,
+        );
+      } finally {
+        await framework.dispose();
+      }
+    } finally {
+      await tempDir.delete(recursive: true);
+    }
   });
 
   test('AniyomiEngine and MihonEngine stay isolated and execute sessions', () async {

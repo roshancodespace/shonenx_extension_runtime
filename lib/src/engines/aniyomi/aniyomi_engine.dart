@@ -18,7 +18,7 @@ import '../../services/tachiyomi_model_mapper.dart';
 import '../../services/tachiyomi_repo_parser.dart';
 import '../../services/version_comparator.dart';
 
-/// Extension engine for **Aniyomi** anime and manga `.apk` extensions.
+/// Extension engine for **Aniyomi**, **Mihon**, and **Tachiyomi** anime and manga `.apk` extensions.
 class AniyomiEngine extends ExtensionEngine {
   static const String engineId = 'aniyomi';
 
@@ -65,6 +65,54 @@ class AniyomiEngine extends ExtensionEngine {
     _context = context;
     _repoStore = RepositoryStore(context.storage, id);
     _extDir = await context.directoryForEngine(id);
+    await _migrateLegacyMihonData(context);
+  }
+
+  Future<void> _migrateLegacyMihonData(EngineContext context) async {
+    final legacyRepoStore = RepositoryStore(context.storage, 'mihon');
+    final legacyRepos = await legacyRepoStore.loadRepositories();
+    if (legacyRepos.isNotEmpty) {
+      final currentRepos = await _repoStore!.loadRepositories();
+      final merged = <ExtensionRepository>[
+        ...currentRepos,
+        for (final r in legacyRepos)
+          ExtensionRepository(
+            engineId: id,
+            url: r.url,
+            name: r.name,
+            mediaTypes: r.mediaTypes.isEmpty
+                ? const {MediaType.manga}
+                : r.mediaTypes,
+          ),
+      ];
+      await _repoStore!.saveRepositories(merged);
+      await _repoStore!.clearCachedCatalog();
+      await context.storage.remove('repos_mihon');
+      await legacyRepoStore.clearCachedCatalog();
+    }
+
+    final legacyDir = Directory(p.join(context.extensionsDirectory.path, 'mihon'));
+    if (await legacyDir.exists()) {
+      await for (final entity in legacyDir.list()) {
+        if (entity is! File) continue;
+        final dest = File(p.join(_extDir!.path, p.basename(entity.path)));
+        if (!await dest.exists()) {
+          try {
+            await entity.rename(dest.path);
+          } on FileSystemException {
+            await entity.copy(dest.path);
+            await entity.delete();
+          }
+        } else {
+          await entity.delete();
+        }
+      }
+      try {
+        if (await legacyDir.list().isEmpty) {
+          await legacyDir.delete();
+        }
+      } catch (_) {}
+    }
   }
 
   @override
