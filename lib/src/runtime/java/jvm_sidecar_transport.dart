@@ -16,6 +16,10 @@ class JvmSidecarTransport implements RuntimeTransport {
   final FrameworkLogger logger;
   final int maxHeapMb;
 
+  /// Initial JVM heap. Kept small so an idle sidecar does not reserve/commit a
+  /// large heap up-front; the JVM will grow on demand up to [maxHeapMb].
+  final int initialHeapMb;
+
   Process? _process;
   bool _initialized = false;
   Completer<void>? _startCompleter;
@@ -30,6 +34,7 @@ class JvmSidecarTransport implements RuntimeTransport {
     required this.bridgeJarPath,
     required this.logger,
     this.maxHeapMb = 2048,
+    this.initialHeapMb = 32,
   });
 
   bool get isRunning => _initialized && _process != null;
@@ -51,7 +56,7 @@ class JvmSidecarTransport implements RuntimeTransport {
         '-Dfile.encoding=UTF-8',
         '-Dsun.stdout.encoding=UTF-8',
         '-Dsun.stderr.encoding=UTF-8',
-        '-Xms128m',
+        '-Xms${initialHeapMb}m',
         '-Xmx${maxHeapMb}m',
         '-jar',
         launchJar,
