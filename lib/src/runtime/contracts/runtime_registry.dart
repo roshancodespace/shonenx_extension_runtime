@@ -6,6 +6,10 @@ import 'runtime_provider.dart';
 class RuntimeRegistry {
   final Map<String, RuntimeProvider> _providers = {};
 
+  /// In-flight initialization futures, keyed by runtime id, so concurrent
+  /// callers share a single initialization instead of racing.
+  final Map<String, Future<RuntimeTransport>> _pending = {};
+
   /// Registers a [RuntimeProvider]. Replaces any existing provider with the same [id].
   void register(RuntimeProvider provider) {
     _providers[provider.id] = provider;
@@ -39,11 +43,24 @@ class RuntimeRegistry {
     if (existing != null && provider.status.isReady) {
       return existing;
     }
-    return provider.initialize();
+
+    final pending = _pending[runtimeId];
+    if (pending != null) return pending;
+
+    final future = provider.initialize();
+    _pending[runtimeId] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_pending[runtimeId], future)) {
+        _pending.remove(runtimeId);
+      }
+    }
   }
 
   /// Disposes all registered runtimes.
   Future<void> disposeAll() async {
+    _pending.clear();
     for (final provider in _providers.values) {
       await provider.dispose();
     }

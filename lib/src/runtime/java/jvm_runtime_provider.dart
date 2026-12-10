@@ -227,13 +227,36 @@ class JvmRuntimeProvider extends RuntimeProvider {
     }
   }
 
+  /// In-flight [initialize] call. Shared by concurrent callers so a burst of
+  /// source operations cannot spin up multiple JVM hosts / sidecars at once.
+  Future<RuntimeTransport>? _initializing;
+
   @override
   Future<RuntimeTransport> initialize() async {
     if (!supportedPlatforms.contains(HostPlatform.current)) {
       throw UnsupportedPlatformException(displayName);
     }
-    if (transport != null && _status.isReady) {
-      return transport!;
+    final existing = transport;
+    if (existing != null && _status.isReady) {
+      return existing;
+    }
+
+    final inFlight = _initializing;
+    if (inFlight != null) return inFlight;
+
+    final future = _initializeInternal();
+    _initializing = future;
+    try {
+      return await future;
+    } finally {
+      _initializing = null;
+    }
+  }
+
+  Future<RuntimeTransport> _initializeInternal() async {
+    final existing = transport;
+    if (existing != null && _status.isReady) {
+      return existing;
     }
 
     _emitStatus(const RuntimeStatus(

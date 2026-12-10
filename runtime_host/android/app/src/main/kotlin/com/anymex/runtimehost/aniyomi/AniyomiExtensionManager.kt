@@ -21,8 +21,8 @@ import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 
 class AniyomiExtensionManager(var context: Context) {
-    lateinit var installedAnimeExtensions: List<AnimeExtension.Installed>
-    lateinit var installedMangaExtensions: List<MangaExtension.Installed>
+    var installedAnimeExtensions: List<AnimeExtension.Installed> = emptyList()
+    var installedMangaExtensions: List<MangaExtension.Installed> = emptyList()
     private val json: Json by injectLazy()
 
     fun fetchInstalledAnimeExtensions(path: String?): List<AnimeExtension.Installed> {

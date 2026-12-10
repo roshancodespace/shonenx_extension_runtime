@@ -37,7 +37,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitAll
@@ -81,6 +80,7 @@ object RuntimeBridge {
     )
 
     @JvmOverloads
+    @Synchronized
     fun initialize(context: Context, settingsMap: Map<String, Any?>? = null) {
         if (initialized) return
 
@@ -147,15 +147,6 @@ object RuntimeBridge {
             extensionManager = AniyomiExtensionManager(context.applicationContext)
             Injekt.addSingletonFactory<AniyomiExtensionManager> { extensionManager!! }
 
-            val aniyomiExtensionsPath = settingsMap?.get("aniyomiExtensionsPath") as? String
-            if (aniyomiExtensionsPath != null) {
-                Log.i(TAG, "Proactive Loading: Starting Aniyomi extension scan at $aniyomiExtensionsPath")
-                scope.launch {
-                    getInstalledAnimeExtensions(context.applicationContext, aniyomiExtensionsPath)
-                    getInstalledMangaExtensions(context.applicationContext)
-                    Log.i(TAG, "Proactive Loading: Aniyomi background scan completed")
-                }
-            }
         } catch (e: Throwable) {
             Log.e(TAG, "Init Step 2 Failed (Skipping Critical Setup): ${e.message}")
         }
@@ -1222,12 +1213,12 @@ object RuntimeBridge {
 
     private fun media(context: Context, sourceId: String, isAnime: Boolean): AniyomiSourceMethods {
         val key = "$sourceId-$isAnime"
-        var methods = sourceMethodsCache[key]
-        if (methods == null) {
-            methods = if (isAnime) AnimeSourceMethods(sourceId) else MangaSourceMethods(sourceId)
-            sourceMethodsCache[key] = methods
+        // `computeIfAbsent` is atomic: concurrent calls for the same source must
+        // not construct duplicate source wrappers (which each allocate their own
+        // networking/state) during a filter/search fan-out.
+        return sourceMethodsCache.computeIfAbsent(key) {
+            if (isAnime) AnimeSourceMethods(sourceId) else MangaSourceMethods(sourceId)
         }
-        return methods
     }
 
     private fun okhttp3.Headers?.toMap(): Map<String, String> = this?.names()?.associateWith { name -> get(name).orEmpty() }.orEmpty()
