@@ -9,6 +9,9 @@
 ## `UnsupportedPlatformException`
 - Verify `engine.supportedPlatforms.contains(HostPlatform.current)` before calling `fetchAvailable` or `openSession` on iOS or unsupported targets.
 
+## Duplicate runtime initialization on Android
+- The Android host APK must be loaded through a single `DexClassLoader`/`RuntimeBridge`. Register one `JvmRuntimeProvider` per framework and call `initialize()`/`acquireTransport('jvm')` from one place; concurrent calls are already coalesced, so no extra locking is required.
+
 ## Android crash on startup in R8 release builds (`WorkDatabase.canonicalName`)
 - If a minified release build (`isMinifyEnabled = true`) crashes immediately before the splash screen with:
   ```

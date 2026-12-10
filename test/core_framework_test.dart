@@ -72,7 +72,7 @@ class _FakeRuntimeProvider extends RuntimeProvider {
   }) async {}
 
   @override
-  Future<RuntimeTransport> initialize() async {
+  Future<RuntimeTransport> initializeRuntime() async {
     _status = RuntimeStatus(runtimeId: id, state: RuntimeState.ready);
     _statusController.add(_status);
     return _transport;

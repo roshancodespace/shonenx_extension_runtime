@@ -98,8 +98,36 @@ abstract class RuntimeProvider {
     void Function(RuntimeProvisionProgress progress)? onProgress,
   });
 
+  Future<RuntimeTransport>? _pendingInitialization;
+
   /// Initializes the runtime and returns a ready [RuntimeTransport].
-  Future<RuntimeTransport> initialize();
+  ///
+  /// Concurrent calls share a single initialization; implement
+  /// [initializeRuntime] instead of overriding this method.
+  Future<RuntimeTransport> initialize() {
+    final ready = transport;
+    if (ready != null && status.isReady) return Future.value(ready);
+
+    final pending = _pendingInitialization;
+    if (pending != null) return pending;
+
+    final completer = Completer<RuntimeTransport>();
+    _pendingInitialization = completer.future;
+    initializeRuntime().then(
+      (value) {
+        _pendingInitialization = null;
+        completer.complete(value);
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        _pendingInitialization = null;
+        completer.completeError(error, stackTrace);
+      },
+    );
+    return completer.future;
+  }
+
+  /// Runtime-specific initialization invoked by [initialize].
+  Future<RuntimeTransport> initializeRuntime();
 
   /// Returns the active [RuntimeTransport] if initialized, or `null`.
   RuntimeTransport? get transport;

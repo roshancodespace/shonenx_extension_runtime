@@ -2,6 +2,14 @@
 
 All notable changes to **shonenx_extension_runtime** (by **RoshanCodespace** for **ShonenX**) are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- `RuntimeProvider.initialize()` is now single-flight; concrete providers implement `initializeRuntime()`. Concurrent initialization calls no longer create duplicate JVM hosts or sidecars.
+- The Android host is loaded once per plugin instance, and `RuntimeBridge` initialization is synchronized.
+- Removed the duplicate background extension scan from `RuntimeBridge.initialize`; extension discovery is driven by `loadExtensions`.
+- `AniyomiExtensionManager` starts with empty extension lists instead of `lateinit`, and source methods are cached atomically.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

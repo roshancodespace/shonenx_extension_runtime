@@ -22,4 +22,5 @@
 - `getFilterList()`, `getPreferences()`, `setPreference(...)`, `getImageBytes(String url)`
 
 ## Runtimes (`RuntimeProvider` / `JvmRuntimeProvider`)
-- `isAvailable()`, `provision({bool force, onProgress})`, `initialize()`, `dispose()`
+- `isAvailable()`, `provision({bool force, onProgress})`, `initialize()` (single-flight), `dispose()`
+- `initializeRuntime()` — implemented by concrete providers; called by `initialize()`

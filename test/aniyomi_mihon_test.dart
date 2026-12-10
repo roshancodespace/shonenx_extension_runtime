@@ -87,7 +87,7 @@ class _MockJvmProvider extends RuntimeProvider {
   }) async {}
 
   @override
-  Future<RuntimeTransport> initialize() async => mockTransport;
+  Future<RuntimeTransport> initializeRuntime() async => mockTransport;
 
   @override
   RuntimeTransport? get transport => mockTransport;

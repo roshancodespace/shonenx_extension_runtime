@@ -63,10 +63,7 @@ class QuickJsRuntimeProvider extends RuntimeProvider {
   }) async {}
 
   @override
-  Future<RuntimeTransport> initialize() async {
-    if (_transport != null && _status.isReady) {
-      return _transport!;
-    }
+  Future<RuntimeTransport> initializeRuntime() async {
     _emit(const RuntimeStatus(
       runtimeId: 'quickjs',
       state: RuntimeState.initializing,

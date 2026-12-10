@@ -61,6 +61,12 @@ if (jvm != null) {
 final transport = await framework.runtimes.acquireTransport('jvm');
 ```
 
+## Concurrent Initialization
+
+`initialize()` is single-flight: every caller that arrives while an initialization is running receives the same future, and later calls reuse the cached transport. You can safely call `acquireTransport()` or `initialize()` from several screens or source requests at once without adding your own lock.
+
+Custom runtimes extend `RuntimeProvider` and implement `initializeRuntime()`; the base class handles the caching and coalescing.
+
 ## Disposal
 
 Always dispose the framework when your app or test scope exits so active JVM sidecar processes, addons, and HTTP clients are closed cleanly:

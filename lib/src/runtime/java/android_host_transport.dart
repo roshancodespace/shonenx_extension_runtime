@@ -15,10 +15,6 @@ class AndroidHostTransport implements RuntimeTransport {
   final String hostApkPath;
   bool _loaded = false;
 
-  /// In-flight `loadRuntimeHost` invocation. Multiple concurrent callers share a
-  /// single platform-channel call so the native host is never loaded twice.
-  Future<void>? _loading;
-
   AndroidHostTransport({required this.hostApkPath});
 
   bool get isLoaded => _loaded;
@@ -26,18 +22,6 @@ class AndroidHostTransport implements RuntimeTransport {
   /// Loads the runtime host APK/DEX into the Android plugin if not already loaded.
   Future<void> load({Map<String, dynamic> settings = const {}}) async {
     if (_loaded) return;
-    final inFlight = _loading;
-    if (inFlight != null) return inFlight;
-    final future = _load(settings);
-    _loading = future;
-    try {
-      await future;
-    } finally {
-      _loading = null;
-    }
-  }
-
-  Future<void> _load(Map<String, dynamic> settings) async {
     final ok = await _hostChannel.invokeMethod<bool>('loadRuntimeHost', {
       'path': hostApkPath,
       'settings': settings,

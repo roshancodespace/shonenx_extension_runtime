@@ -32,7 +32,6 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
     private var activity: Activity? = null
     private var runtimeBridge: Any? = null
     private var bridgeClass: Class<*>? = null
-    private val loadLock = Any()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         appContext = binding.applicationContext
@@ -141,34 +140,32 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
 
     private fun loadHost(apkPath: String, settings: Map<String, Any?>): Boolean {
         val ctx = appContext ?: return false
-        // Serialize host loading: concurrent `loadRuntimeHost` calls must not
-        // create multiple DexClassLoaders / RuntimeBridge instances.
-        synchronized(loadLock) {
-            if (runtimeBridge != null) return true
+        // Reuse the loaded host so re-initialization can't create a second
+        // DexClassLoader and duplicate the native runtime state.
+        if (runtimeBridge != null) return true
 
-            val apkFile = File(apkPath)
-            if (!apkFile.exists()) return false
-            apkFile.setReadOnly()
+        val apkFile = File(apkPath)
+        if (!apkFile.exists()) return false
+        apkFile.setReadOnly()
 
-            val optDir = File(ctx.codeCacheDir, "ext_fw_dex").apply { mkdirs() }
-            // Isolate runtime host from base.apk's R8-minified/versioned classes by delegating
-            // only to the boot/framework classloader (android.*, java.*, etc.).
-            val parentClassLoader = ctx.classLoader.parent ?: Context::class.java.classLoader
-            val loader = DexClassLoader(
-                apkFile.absolutePath,
-                optDir.absolutePath,
-                null,
-                parentClassLoader,
-            )
-            val clazz = loader.loadClass("com.anymex.runtimehost.RuntimeBridge")
-            val instance = clazz.getField("INSTANCE").get(null)
-            val initMethod = clazz.getMethod("initialize", Context::class.java, Map::class.java)
-            initMethod.invoke(instance, activity ?: ctx, settings)
+        val optDir = File(ctx.codeCacheDir, "ext_fw_dex").apply { mkdirs() }
+        // Isolate runtime host from base.apk's R8-minified/versioned classes by delegating
+        // only to the boot/framework classloader (android.*, java.*, etc.).
+        val parentClassLoader = ctx.classLoader.parent ?: Context::class.java.classLoader
+        val loader = DexClassLoader(
+            apkFile.absolutePath,
+            optDir.absolutePath,
+            null,
+            parentClassLoader,
+        )
+        val clazz = loader.loadClass("com.anymex.runtimehost.RuntimeBridge")
+        val instance = clazz.getField("INSTANCE").get(null)
+        val initMethod = clazz.getMethod("initialize", Context::class.java, Map::class.java)
+        initMethod.invoke(instance, activity ?: ctx, settings)
 
-            bridgeClass = clazz
-            runtimeBridge = instance
-            return true
-        }
+        bridgeClass = clazz
+        runtimeBridge = instance
+        return true
     }
 
     private fun invokeBridgeMethod(methodName: String, args: Map<String, Any?>): Any? {
