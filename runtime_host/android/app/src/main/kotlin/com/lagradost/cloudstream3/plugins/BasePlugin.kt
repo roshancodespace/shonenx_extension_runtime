@@ -11,6 +11,15 @@ import com.lagradost.cloudstream3.utils.extractorApis
 const val PLUGIN_TAG = "PluginInstance"
 
 abstract class BasePlugin {
+    companion object {
+        /**
+         * Compose compiler stability metadata.
+         */
+        @JvmField
+        @Suppress("unused")
+        val `$stable`: Int = 8
+    }
+
     /**
      * Used to register providers instances of MainAPI
      * @param element MainAPI provider you want to register

@@ -1,23 +1,43 @@
 import 'dart:io';
 
+const _releaseTypes = <String, String>{
+  'patch': 'Bug fix (patch)',
+  'minor': 'New features (minor)',
+  'major': 'Breaking change (major)',
+};
+
 void main(List<String> args) async {
-  var bumpType = 'patch';
+  var bumpArg = '';
   var dryRun = false;
   var push = true;
+  var assumeYes = false;
+  var showHelp = false;
 
   for (final arg in args) {
     if (arg == '--dry-run' || arg == '-n') {
       dryRun = true;
     } else if (arg == '--no-push') {
       push = false;
+    } else if (arg == '--yes' || arg == '-y') {
+      assumeYes = true;
     } else if (arg == '--help' || arg == '-h') {
-      stdout.writeln(
-        'Usage: dart bump.dart [patch|minor|major|X.Y.Z] [--dry-run] [--no-push]',
-      );
-      exit(0);
+      showHelp = true;
+    } else if (arg.startsWith('-')) {
+      stderr.writeln('Error: Unknown option "$arg".');
+      _printUsage();
+      exit(2);
+    } else if (bumpArg.isNotEmpty) {
+      stderr.writeln('Error: Only one release type or version may be given.');
+      _printUsage();
+      exit(2);
     } else {
-      bumpType = arg;
+      bumpArg = arg;
     }
+  }
+
+  if (showHelp) {
+    _printUsage();
+    exit(0);
   }
 
   final root = File(Platform.script.toFilePath()).parent;
@@ -40,14 +60,32 @@ void main(List<String> args) async {
   final currentMajor = int.parse(versionMatch.group(1)!);
   final currentMinor = int.parse(versionMatch.group(2)!);
   final currentPatch = int.parse(versionMatch.group(3)!);
+  final currentVersion = '$currentMajor.$currentMinor.$currentPatch';
 
-  final nextVersion = switch (bumpType) {
-    'major' => '${currentMajor + 1}.0.0',
-    'minor' => '$currentMajor.${currentMinor + 1}.0',
-    'patch' => '$currentMajor.$currentMinor.${currentPatch + 1}',
-    _ => _validateExplicitVersion(bumpType),
-  };
+  final String releaseType;
+  if (bumpArg.isEmpty) {
+    if (!stdin.hasTerminal) {
+      stderr.writeln(
+        'Error: No release type provided. Pass patch, minor, major, or an explicit X.Y.Z version.',
+      );
+      _printUsage();
+      exit(2);
+    }
+    releaseType = _promptForReleaseType(
+      currentMajor,
+      currentMinor,
+      currentPatch,
+    );
+  } else {
+    releaseType = _normalizeReleaseType(bumpArg);
+  }
 
+  final nextVersion = _nextVersionFor(
+    releaseType,
+    currentMajor,
+    currentMinor,
+    currentPatch,
+  );
   final tag = 'v$nextVersion';
 
   final tagCheck = await Process.run(
@@ -68,7 +106,8 @@ void main(List<String> args) async {
     ),
     (
       'ios/shonenx_extension_runtime.podspec',
-      RegExp(r"^(\s*s\.version\s*=\s*)['\x22][^'\x22]+['\x22]", multiLine: true),
+      RegExp(r"^(\s*s\.version\s*=\s*)['\x22][^'\x22]+['\x22]",
+          multiLine: true),
       "\$1'$nextVersion'",
     ),
     (
@@ -78,7 +117,7 @@ void main(List<String> args) async {
     ),
   ];
 
-  final updatedFiles = <String>[];
+  final plannedUpdates = <(String, String)>[];
 
   for (final (relativePath, pattern, replacement) in targets) {
     final file = File('${root.path}/$relativePath');
@@ -91,42 +130,72 @@ void main(List<String> args) async {
       return replacement;
     });
     if (updated != original) {
-      updatedFiles.add(relativePath);
-      if (!dryRun) {
-        file.writeAsStringSync(updated);
-      }
+      plannedUpdates.add((relativePath, updated));
     }
   }
 
-  if (updatedFiles.isEmpty) {
+  if (plannedUpdates.isEmpty) {
     stderr.writeln('Error: No version files were updated');
     exit(1);
   }
 
+  stdout.writeln();
+  stdout.writeln('Release summary');
+  stdout.writeln('  Current : $currentVersion');
   stdout.writeln(
-    '${dryRun ? '[dry-run] ' : ''}Bumping $currentMajor.$currentMinor.$currentPatch -> $nextVersion',
+    '  Next    : $nextVersion (${_describeReleaseType(releaseType)})',
   );
-  for (final path in updatedFiles) {
-    stdout.writeln('  updated: $path');
+  stdout.writeln('  Tag     : $tag');
+  stdout.writeln('  Files   :');
+  for (final (relativePath, _) in plannedUpdates) {
+    stdout.writeln('    - $relativePath');
   }
+  stdout.writeln(
+    '  Git     : commit, tag $tag${push ? ', push branch and tag' : ' (no push)'}',
+  );
+  stdout.writeln();
 
   if (dryRun) {
-    stdout.writeln('[dry-run] git add -- ${updatedFiles.join(' ')}');
-    stdout.writeln('[dry-run] git commit -m "chore(release): $tag" -- ${updatedFiles.join(' ')}');
+    stdout.writeln('[dry-run] No files were changed.');
+    stdout.writeln(
+      '[dry-run] git add -- ${plannedUpdates.map((e) => e.$1).join(' ')}',
+    );
+    stdout.writeln('[dry-run] git commit -m "chore(release): $tag"');
     stdout.writeln('[dry-run] git tag $tag');
     if (push) {
-      stdout.writeln('[dry-run] git push && git push origin $tag');
+      stdout.writeln('[dry-run] git push');
+      stdout.writeln('[dry-run] git push origin $tag');
     }
     return;
   }
 
-  await _runGit(root.path, ['add', '--', ...updatedFiles]);
+  if (!assumeYes) {
+    if (!stdin.hasTerminal) {
+      stderr.writeln(
+        'Error: Refusing to release without confirmation in a non-interactive terminal. Pass --yes to proceed.',
+      );
+      exit(2);
+    }
+    if (!_confirm('Proceed with this release? [y/N]: ')) {
+      stdout.writeln('Aborted. No files were changed.');
+      return;
+    }
+  }
+
+  for (final (relativePath, updated) in plannedUpdates) {
+    File('${root.path}/$relativePath').writeAsStringSync(updated);
+    stdout.writeln('  updated: $relativePath');
+  }
+
+  final updatedPaths = plannedUpdates.map((e) => e.$1).toList();
+
+  await _runGit(root.path, ['add', '--', ...updatedPaths]);
   await _runGit(root.path, [
     'commit',
     '-m',
     'chore(release): $tag',
     '--',
-    ...updatedFiles,
+    ...updatedPaths,
   ]);
   await _runGit(root.path, ['tag', tag]);
 
@@ -138,15 +207,98 @@ void main(List<String> args) async {
   stdout.writeln('Released $tag');
 }
 
-String _validateExplicitVersion(String value) {
-  final valid = RegExp(r'^\d+\.\d+\.\d+$').hasMatch(value);
-  if (!valid) {
-    stderr.writeln(
-      'Error: Invalid bump argument "$value". Use patch, minor, major, or X.Y.Z',
+String _promptForReleaseType(int major, int minor, int patch) {
+  stdout.writeln('Current version: $major.$minor.$patch');
+  stdout.writeln();
+  stdout.writeln('What kind of release is this?');
+  for (final entry in _releaseTypes.entries) {
+    final next = _nextVersionFor(entry.key, major, minor, patch);
+    stdout.writeln(
+      '  ${entry.key.padRight(6)}  ${entry.value.padRight(26)} -> $next',
     );
-    exit(1);
   }
-  return value;
+
+  while (true) {
+    final input =
+        _readLine('Choose [patch/minor/major]: ')?.trim().toLowerCase();
+    if (input == null || input.isEmpty) {
+      stderr.writeln('Error: No choice provided.');
+      exit(2);
+    }
+    if (input == '1' || input == 'patch' || input == 'fix') {
+      return 'patch';
+    }
+    if (input == '2' || input == 'minor' || input == 'feature') {
+      return 'minor';
+    }
+    if (input == '3' || input == 'major' || input == 'breaking') {
+      return 'major';
+    }
+    stderr.writeln('Please choose patch, minor, or major.');
+  }
+}
+
+String _normalizeReleaseType(String value) {
+  final normalized = value.trim().toLowerCase().replaceFirst(
+        RegExp(r'^v'),
+        '',
+      );
+  if (_releaseTypes.containsKey(normalized)) {
+    return normalized;
+  }
+  if (RegExp(r'^\d+\.\d+\.\d+$').hasMatch(normalized)) {
+    return normalized;
+  }
+  stderr.writeln(
+    'Error: Invalid release type "$value". Use patch, minor, major, or X.Y.Z.',
+  );
+  exit(2);
+}
+
+String _nextVersionFor(String releaseType, int major, int minor, int patch) {
+  return switch (releaseType) {
+    'major' => '${major + 1}.0.0',
+    'minor' => '$major.${minor + 1}.0',
+    'patch' => '$major.$minor.${patch + 1}',
+    _ => releaseType,
+  };
+}
+
+String _describeReleaseType(String releaseType) {
+  return switch (releaseType) {
+    'patch' => 'bug fix',
+    'minor' => 'new features',
+    'major' => 'breaking change',
+    _ => 'explicit version',
+  };
+}
+
+String? _readLine(String prompt) {
+  stdout.write(prompt);
+  return stdin.readLineSync();
+}
+
+bool _confirm(String prompt) {
+  final input = _readLine(prompt)?.trim().toLowerCase();
+  return input == 'y' || input == 'yes';
+}
+
+void _printUsage() {
+  stdout.writeln(
+    'Usage: dart bump.dart [patch|minor|major|X.Y.Z] [options]',
+  );
+  stdout.writeln();
+  stdout.writeln(
+    'If no release type is given, an interactive prompt is shown.',
+  );
+  stdout.writeln();
+  stdout.writeln('Options:');
+  stdout.writeln(
+      '  -n, --dry-run   Show what would happen without changing files or git');
+  stdout.writeln(
+      '  -y, --yes       Skip the confirmation prompt (for non-interactive use)');
+  stdout.writeln('      --no-push   Commit and tag locally, but do not push');
+  stdout.writeln('  -h, --help      Show this help');
 }
 
 Future<void> _runGit(String workingDir, List<String> args) async {
