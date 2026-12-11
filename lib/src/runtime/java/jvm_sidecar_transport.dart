@@ -20,7 +20,6 @@ class JvmSidecarTransport implements RuntimeTransport {
   /// large heap up-front; the JVM will grow on demand up to [maxHeapMb].
   final int initialHeapMb;
 
-  /// How long to keep an unused sidecar alive for back-to-back operations.
   final Duration idleTimeout;
 
   Process? _process;
@@ -324,7 +323,6 @@ class JvmSidecarTransport implements RuntimeTransport {
       payloadArgs['token'] = cancellationToken.id;
     }
 
-    // Do not launch or lease the JVM until somebody actually listens.
     controller.onListen = () {
       _streams[reqId] = controller;
       _activeOperations++;
@@ -391,8 +389,6 @@ class JvmSidecarTransport implements RuntimeTransport {
   }
 
   /// Gracefully shuts down the JVM sidecar process.
-  ///
-  /// Normal operation uses the idle timer; explicit disposal remains immediate.
   Future<void> dispose() async {
     _idleTimer?.cancel();
     _idleTimer = null;
