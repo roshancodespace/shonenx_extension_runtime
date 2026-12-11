@@ -68,7 +68,6 @@ public class MiniSidecar {
         idleTimeout: const Duration(milliseconds: 100),
       );
 
-      // Creating the transport must not start a JVM process.
       expect(transport.isRunning, isFalse);
 
       final ping = await transport.invoke('ping', {});
@@ -81,11 +80,9 @@ public class MiniSidecar {
         {'n': 2},
       ]);
 
-      // A completed stream releases its lease; the idle JVM is then evicted.
       await Future<void>.delayed(const Duration(milliseconds: 250));
       expect(transport.isRunning, isFalse);
 
-      // The transport can start a fresh JVM after idle eviction.
       final secondPing = await transport.invoke('ping', {});
       expect(secondPing, {'pong': true});
       expect(transport.isRunning, isTrue);
