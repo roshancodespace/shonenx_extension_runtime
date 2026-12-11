@@ -288,7 +288,6 @@ class JvmRuntimeProvider extends RuntimeProvider {
         bridgeJarPath: bridgePath,
         logger: logger,
       );
-      await sidecar.start();
       _sidecar = sidecar;
       _emitStatus(RuntimeStatus(
         runtimeId: 'jvm',

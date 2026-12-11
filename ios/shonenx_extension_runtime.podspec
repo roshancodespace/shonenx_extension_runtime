@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'shonenx_extension_runtime'
-  s.version          = '0.2.0'
+  s.version          = '0.2.1'
   s.summary          = 'Embedded OpenJDK Zero JVM runtime for shonenx_extension_runtime on iOS.'
   s.description      = <<-DESC
 Runs extension runtime JARs in-process on iOS using a lazily loaded, interpreter-only OpenJDK Zero framework.
