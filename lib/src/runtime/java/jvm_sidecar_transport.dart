@@ -319,44 +319,49 @@ class JvmSidecarTransport implements RuntimeTransport {
   }) {
     final controller = StreamController<dynamic>();
     final reqId = (++_nextId).toString();
-    _streams[reqId] = controller;
-    _activeOperations++;
-    _leasedStreams.add(reqId);
-    _idleTimer?.cancel();
-    _idleTimer = null;
-
     final payloadArgs = Map<String, dynamic>.from(arguments);
     if (cancellationToken != null) {
-      _tokenToRequestId[cancellationToken.id] = reqId;
       payloadArgs['token'] = cancellationToken.id;
-      cancellationToken.onCancel(() => cancel(cancellationToken.id));
     }
+
+    // Do not launch or lease the JVM until somebody actually listens.
+    controller.onListen = () {
+      _streams[reqId] = controller;
+      _activeOperations++;
+      _leasedStreams.add(reqId);
+      _idleTimer?.cancel();
+      _idleTimer = null;
+      if (cancellationToken != null) {
+        _tokenToRequestId[cancellationToken.id] = reqId;
+        cancellationToken.onCancel(() => cancel(cancellationToken.id));
+      }
+
+      () async {
+        try {
+          cancellationToken?.throwIfCancelled();
+          await start();
+          _process!.stdin.writeln(jsonEncode({
+            'id': reqId,
+            'method': method,
+            'args': payloadArgs,
+          }));
+        } catch (e, st) {
+          _streams.remove(reqId);
+          _removeTokenMapping(reqId);
+          _releaseStreamLease(reqId);
+          if (!controller.isClosed) {
+            controller.addError(e, st);
+            await controller.close();
+          }
+        }
+      }();
+    };
 
     controller.onCancel = () {
       _streams.remove(reqId);
       _removeTokenMapping(reqId);
       _releaseStreamLease(reqId);
     };
-
-    () async {
-      try {
-        cancellationToken?.throwIfCancelled();
-        await start();
-        _process!.stdin.writeln(jsonEncode({
-          'id': reqId,
-          'method': method,
-          'args': payloadArgs,
-        }));
-      } catch (e, st) {
-        _streams.remove(reqId);
-        _removeTokenMapping(reqId);
-        _releaseStreamLease(reqId);
-        if (!controller.isClosed) {
-          controller.addError(e, st);
-          await controller.close();
-        }
-      }
-    }();
 
     return controller.stream;
   }
