@@ -288,8 +288,6 @@ class JvmRuntimeProvider extends RuntimeProvider {
         bridgeJarPath: bridgePath,
         logger: logger,
       );
-      // Desktop initialization only prepares the transport. The JVM starts
-      // on the first operation and is stopped after its idle timeout.
       _sidecar = sidecar;
       _emitStatus(RuntimeStatus(
         runtimeId: 'jvm',
