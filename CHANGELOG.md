@@ -4,6 +4,12 @@ All notable changes to **shonenx_extension_runtime** (by **RoshanCodespace** for
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-11
+
+### Fixed
+- Desktop JVM sidecar now starts on demand and shuts down after 60 seconds without active work.
+- Active calls and streams keep the sidecar alive; the process can restart when another operation arrives.
+
 ### Changed
 - `RuntimeProvider.initialize()` is now single-flight; concrete providers implement `initializeRuntime()`. Concurrent initialization calls no longer create duplicate JVM hosts or sidecars.
 - The Android host is loaded once per plugin instance, and `RuntimeBridge` initialization is synchronized.
