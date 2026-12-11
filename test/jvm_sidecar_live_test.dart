@@ -65,12 +65,14 @@ public class MiniSidecar {
         javaExecutable: javaExe,
         bridgeJarPath: jarPath,
         logger: FrameworkLogger(minLevel: LogLevel.error),
+        idleTimeout: const Duration(milliseconds: 100),
       );
 
-      await transport.start();
-      expect(transport.isRunning, isTrue);
+      // Creating the transport must not start a JVM process.
+      expect(transport.isRunning, isFalse);
 
       final ping = await transport.invoke('ping', {});
+      expect(transport.isRunning, isTrue);
       expect(ping, {'pong': true});
 
       final events = await transport.invokeStream('stream', {}).toList();
@@ -78,6 +80,15 @@ public class MiniSidecar {
         {'n': 1},
         {'n': 2},
       ]);
+
+      // A completed stream releases its lease; the idle JVM is then evicted.
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(transport.isRunning, isFalse);
+
+      // The transport can start a fresh JVM after idle eviction.
+      final secondPing = await transport.invoke('ping', {});
+      expect(secondPing, {'pong': true});
+      expect(transport.isRunning, isTrue);
 
       await transport.dispose();
       expect(transport.isRunning, isFalse);
