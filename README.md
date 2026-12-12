@@ -28,3 +28,7 @@ dependencies:
 Licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) for details.
 
 See `docs/` for setup, runtime provisioning, API reference, and custom engine guides.
+
+## Credits
+
+Special thanks to **[AnymeXExtensionRuntimeBridge](https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge)** by RyanYuuki for inspiration and reference.
