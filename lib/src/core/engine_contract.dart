@@ -67,6 +67,13 @@ abstract class ExtensionEngine {
   /// Uninstalls a previously installed [source].
   Future<void> uninstall(ExtensionSource source);
 
+  /// Removes every installed extension owned by this engine without requiring
+  /// its runtime to be initialized.
+  ///
+  /// Implementations delete local artifacts and installed metadata, and clear
+  /// cached catalogs. Returns the number of extensions removed.
+  Future<int> uninstallAll();
+
   /// Updates an installed [source] to its latest available version.
   Future<void> update(
     ExtensionSource source, {

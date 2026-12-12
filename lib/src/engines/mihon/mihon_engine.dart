@@ -258,6 +258,28 @@ class MihonEngine extends ExtensionEngine {
   }
 
   @override
+  Future<int> uninstallAll() async {
+    final dir = _extDir;
+    if (dir == null) return 0;
+    var removed = 0;
+    if (await dir.exists()) {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File &&
+            (entity.path.endsWith('.apk') || entity.path.endsWith('.jar'))) {
+          try {
+            await entity.delete();
+            removed++;
+          } on FileSystemException {
+            // Keep cleaning the remaining artifacts.
+          }
+        }
+      }
+    }
+    await _repoStore?.clearCachedCatalog();
+    return removed;
+  }
+
+  @override
   ExtensionSession openSession(ExtensionSource source) =>
       MihonSession(source: source, context: _ctx);
 

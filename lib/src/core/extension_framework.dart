@@ -22,6 +22,34 @@ import 'framework_config.dart';
 import 'logging.dart';
 import 'storage.dart';
 
+/// Outcome of [ExtensionFramework.removeRuntime].
+class RuntimeRemovalReport {
+  /// Runtime that was targeted for removal.
+  final String runtimeId;
+
+  /// Engines that declared this runtime as their required runtime.
+  final List<String> dependentEngineIds;
+
+  /// Number of installed extensions removed while cleaning dependents.
+  final int extensionsRemoved;
+
+  /// Whether the runtime's provisioned artifacts were removed successfully.
+  final bool runtimeRemoved;
+
+  /// Non-fatal failures encountered during cleanup.
+  final List<String> warnings;
+
+  const RuntimeRemovalReport({
+    required this.runtimeId,
+    required this.dependentEngineIds,
+    required this.extensionsRemoved,
+    required this.runtimeRemoved,
+    this.warnings = const [],
+  });
+
+  bool get hasWarnings => warnings.isNotEmpty;
+}
+
 /// Main entry point for the multi-engine extension framework.
 ///
 /// Manages engine registration, modular runtimes, shared storage/network
@@ -287,6 +315,77 @@ class ExtensionFramework {
       throw UnsupportedPlatformException('Engine "${engine.id}"');
     }
     await engine.uninstall(source);
+  }
+
+  /// Returns engines that declare [runtimeId] as their [ExtensionEngine.requiredRuntimeId].
+  List<ExtensionEngine> enginesRequiringRuntime(String runtimeId) =>
+      engines.all.where((engine) => engine.requiredRuntimeId == runtimeId).toList();
+
+  /// Removes the runtime identified by [runtimeId] and its provisioned
+  /// artifacts.
+  ///
+  /// When [removeDependentExtensions] is `true` (the default), every installed
+  /// extension owned by an engine that requires this runtime is uninstalled and
+  /// its caches are cleared first, so no orphaned extensions are left behind.
+  ///
+  /// The runtime provider itself stays registered and can be provisioned again
+  /// afterwards. Failures are reported in [RuntimeRemovalReport.warnings] rather
+  /// than aborting the whole cleanup.
+  Future<RuntimeRemovalReport> removeRuntime(
+    String runtimeId, {
+    bool removeDependentExtensions = true,
+  }) async {
+    _ensureActive();
+    final runtime = runtimes.find(runtimeId);
+    final dependents = enginesRequiringRuntime(runtimeId);
+    final warnings = <String>[];
+    var extensionsRemoved = 0;
+
+    if (removeDependentExtensions) {
+      for (final engine in dependents) {
+        try {
+          final removed = await engine.uninstallAll();
+          extensionsRemoved += removed;
+          logger.info(
+            'Framework',
+            'Cleared $removed extension(s) from "${engine.id}" for runtime "$runtimeId"',
+          );
+        } catch (e, st) {
+          warnings.add('Failed to clean "${engine.id}" extensions: $e');
+          logger.warning(
+            'Framework',
+            'Failed to clean "${engine.id}" extensions: $e',
+            error: st,
+          );
+        }
+      }
+    }
+
+    var runtimeRemoved = false;
+    if (runtime == null) {
+      warnings.add('Runtime "$runtimeId" is not registered');
+    } else {
+      try {
+        await runtime.uninstall();
+        runtimeRemoved = true;
+        logger.info('Framework', 'Removed runtime "$runtimeId"');
+      } catch (e, st) {
+        warnings.add('Failed to remove runtime "$runtimeId": $e');
+        logger.warning(
+          'Framework',
+          'Failed to remove runtime "$runtimeId": $e',
+          error: st,
+        );
+      }
+    }
+
+    return RuntimeRemovalReport(
+      runtimeId: runtimeId,
+      dependentEngineIds: dependents.map((e) => e.id).toList(),
+      extensionsRemoved: extensionsRemoved,
+      runtimeRemoved: runtimeRemoved,
+      warnings: warnings,
+    );
   }
 
   /// Opens an execution session for [source].

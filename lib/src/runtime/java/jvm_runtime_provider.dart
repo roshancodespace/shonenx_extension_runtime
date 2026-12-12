@@ -314,12 +314,29 @@ class JvmRuntimeProvider extends RuntimeProvider {
   }
 
   @override
-  Future<void> dispose() async {
+  Future<void> uninstall() async {
+    await _stopTransport();
+    if (await runtimeDir.exists()) {
+      await runtimeDir.delete(recursive: true);
+    }
+    _emitStatus(const RuntimeStatus(
+      runtimeId: 'jvm',
+      state: RuntimeState.unavailable,
+      message: 'Runtime removed',
+    ));
+  }
+
+  Future<void> _stopTransport() async {
     await _sidecar?.dispose();
     await _iosHost?.dispose();
     _sidecar = null;
     _androidHost = null;
     _iosHost = null;
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _stopTransport();
     _emitStatus(const RuntimeStatus(
       runtimeId: 'jvm',
       state: RuntimeState.disposed,

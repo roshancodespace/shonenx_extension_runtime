@@ -248,6 +248,32 @@ class SoraEngine extends ExtensionEngine {
   }
 
   @override
+  Future<int> uninstallAll() async {
+    final store = _repoStore;
+    if (store == null) return 0;
+    var removed = (await store.loadCachedCatalog('installed')).length;
+    await store.clearCachedCatalog('installed');
+    await store.clearCachedCatalog();
+
+    final dir = _extDir;
+    if (dir != null && await dir.exists()) {
+      var files = 0;
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File && entity.path.endsWith('.js')) {
+          try {
+            await entity.delete();
+            files++;
+          } on FileSystemException {
+            // Keep cleaning the remaining artifacts.
+          }
+        }
+      }
+      if (removed == 0) removed = files;
+    }
+    return removed;
+  }
+
+  @override
   ExtensionSession openSession(ExtensionSource source) => SoraSession(
         source: source,
         context: _ctx,

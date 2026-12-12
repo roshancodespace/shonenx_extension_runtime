@@ -456,6 +456,35 @@ class CloudStreamEngine extends ExtensionEngine {
   }
 
   @override
+  Future<int> uninstallAll() async {
+    final store = _repoStore;
+    if (store == null) return 0;
+    final metadataCount =
+        (await store.loadCachedCatalog('installed_meta')).length;
+    await store.clearCachedCatalog('installed_meta');
+    await store.clearCachedCatalog();
+
+    var removed = metadataCount;
+    final dir = _extDir;
+    if (dir != null && await dir.exists()) {
+      var files = 0;
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File &&
+            (entity.path.endsWith('.cs3') || entity.path.endsWith('.jar'))) {
+          try {
+            await entity.delete();
+            files++;
+          } on FileSystemException {
+            // Keep cleaning the remaining artifacts.
+          }
+        }
+      }
+      if (removed == 0) removed = files;
+    }
+    return removed;
+  }
+
+  @override
   ExtensionSession openSession(ExtensionSource source) =>
       CloudStreamSession(source: source, context: _ctx);
 

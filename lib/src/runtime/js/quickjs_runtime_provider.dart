@@ -92,6 +92,17 @@ class QuickJsRuntimeProvider extends RuntimeProvider {
   RuntimeTransport? get transport => _transport;
 
   @override
+  Future<void> uninstall() async {
+    await _transport?.dispose();
+    _transport = null;
+    _emit(const RuntimeStatus(
+      runtimeId: 'quickjs',
+      state: RuntimeState.unavailable,
+      message: 'Runtime stopped',
+    ));
+  }
+
+  @override
   Future<void> dispose() async {
     await _transport?.dispose();
     _transport = null;

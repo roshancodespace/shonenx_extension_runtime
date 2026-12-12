@@ -312,6 +312,30 @@ class KotatsuEngine extends ExtensionEngine {
   }
 
   @override
+  Future<int> uninstallAll() async {
+    final store = _repoStore;
+    if (store == null) return 0;
+    final removed = (await store.loadCachedCatalog('installed')).length;
+    await store.clearCachedCatalog('installed');
+    await store.clearCachedCatalog();
+
+    final dir = _extDir;
+    if (dir != null) {
+      for (final name in const ['plugin.jar', 'kotatsu_extensions_cache.json']) {
+        final file = File(p.join(dir.path, name));
+        if (await file.exists()) {
+          try {
+            await file.delete();
+          } on FileSystemException {
+            // Keep cleaning the remaining artifacts.
+          }
+        }
+      }
+    }
+    return removed;
+  }
+
+  @override
   ExtensionSession openSession(ExtensionSource source) =>
       KotatsuSession(source: source, context: _ctx);
 

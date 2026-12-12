@@ -132,6 +132,15 @@ abstract class RuntimeProvider {
   /// Returns the active [RuntimeTransport] if initialized, or `null`.
   RuntimeTransport? get transport;
 
+  /// Removes locally provisioned artifacts (e.g. JRE, bridge JAR/APK) and
+  /// stops any active transport.
+  ///
+  /// Unlike [dispose], the provider stays registered and usable: it can be
+  /// provisioned again afterwards. The default implementation only disposes.
+  Future<void> uninstall() async {
+    await dispose();
+  }
+
   /// Releases all runtime processes, channels, and resources.
   Future<void> dispose();
 }
