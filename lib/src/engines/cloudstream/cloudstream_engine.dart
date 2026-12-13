@@ -12,6 +12,7 @@ import '../../models/extension_source.dart';
 import '../../models/media_models.dart';
 import '../../models/media_type.dart';
 import '../../runtime/contracts/runtime_provider.dart';
+import '../../runtime/java/desktop_package_cleanup.dart';
 import '../../services/download_service.dart';
 import '../../services/repository_store.dart';
 import '../../services/tachiyomi_model_mapper.dart';
@@ -218,6 +219,7 @@ class CloudStreamEngine extends ExtensionEngine {
     final raw = await transport.invoke('csGetInstalledPlugins', {
       'folderPath': _extDir!.path,
     });
+    await cleanupConvertedDesktopPackages(_extDir, sourceExtension: 'cs3');
 
     final available = await _repoStore!.loadCachedCatalog();
     final installedMeta = await _repoStore!.loadCachedCatalog('installed_meta');
@@ -365,6 +367,7 @@ class CloudStreamEngine extends ExtensionEngine {
       'folderPath': _extDir!.path,
       'path': destPath,
     });
+    await cleanupConvertedDesktopPackages(_extDir, sourceExtension: 'cs3');
 
     final existingMeta = await _repoStore!.loadCachedCatalog('installed_meta');
     final savedSource = source.copyWith(

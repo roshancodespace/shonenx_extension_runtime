@@ -11,6 +11,7 @@ import '../../models/extension_source.dart';
 import '../../models/media_models.dart';
 import '../../models/media_type.dart';
 import '../../runtime/contracts/runtime_provider.dart';
+import '../../runtime/java/desktop_package_cleanup.dart';
 import '../../services/download_service.dart';
 import '../../services/repository_store.dart';
 import '../../services/tachiyomi_model_mapper.dart';
@@ -161,6 +162,7 @@ class MihonEngine extends ExtensionEngine {
       'folderPath': _extDir!.path,
       'engine': id,
     });
+    await cleanupConvertedDesktopPackages(_extDir, sourceExtension: 'apk');
 
     final available = await _repoStore!.loadCachedCatalog();
     final availableByPkg = <String, ExtensionSource>{

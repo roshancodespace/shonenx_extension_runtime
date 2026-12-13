@@ -56,33 +56,62 @@ private fun JsonObject.int(key: String, default: Int = 0): Int =
 private fun JsonObject.bool(key: String, default: Boolean = false): Boolean =
     get(key)?.let { if (it.isJsonPrimitive && it.asJsonPrimitive.isBoolean) it.asBoolean else default } ?: default
 
+private data class PackageConversionSummary(
+    val convertedAny: Boolean,
+    val lastError: Throwable?,
+)
+
+private fun convertDirectoryPackages(
+    dir: File,
+    sourceExt: String,
+    convert: (File, File) -> Unit,
+): PackageConversionSummary {
+    if (!dir.isDirectory) return PackageConversionSummary(false, null)
+
+    var conversionError: Throwable? = null
+    var convertedAny = false
+
+    dir.listFiles { f -> f.isFile && f.extension.equals(sourceExt, ignoreCase = true) }
+        ?.forEach { sourceFile ->
+            val jar = File(dir, "${sourceFile.nameWithoutExtension}.jar")
+            val needsConversion = !jar.exists() ||
+                jar.length() == 0L ||
+                sourceFile.lastModified() > jar.lastModified()
+
+            if (needsConversion) {
+                try {
+                    convert(sourceFile, jar)
+                    if (jar.exists() && jar.length() > 0L) {
+                        convertedAny = true
+                        if (!sourceFile.delete()) {
+                            System.err.println("[RuntimeServer] Failed to delete converted ${sourceFile.name}")
+                        }
+                    }
+                } catch (t: Throwable) {
+                    conversionError = t
+                    System.err.println("[RuntimeServer] ${sourceExt.uppercase()} conversion failed for ${sourceFile.name}: ${t.message}")
+                }
+            } else {
+                convertedAny = true
+                if (!sourceFile.delete()) {
+                    System.err.println("[RuntimeServer] Failed to delete leftover ${sourceFile.name}")
+                }
+            }
+        }
+
+    return PackageConversionSummary(convertedAny, conversionError)
+}
+
 private fun registerDefaultHandlers(router: MethodRouter) {
     // --- Aniyomi & Mihon/Tachiyomi ---
     router.register("loadExtensions") { args, _ ->
         val path = if (args.has("folderPath")) args.str("folderPath") else args.str("path")
-        val dir = File(path)
-        var conversionError: Throwable? = null
-        var convertedAny = false
-        if (dir.isDirectory) {
-            dir.listFiles { f -> f.isFile && f.extension.equals("apk", ignoreCase = true) }
-                ?.forEach { apk ->
-                    val jar = File(dir, "${apk.nameWithoutExtension}.jar")
-                    if (!jar.exists() || apk.lastModified() > jar.lastModified()) {
-                        try {
-                            ApkConverter.convertApkToJar(apk.absolutePath, jar.absolutePath)
-                            convertedAny = true
-                        } catch (t: Throwable) {
-                            conversionError = t
-                            System.err.println("[RuntimeServer] APK conversion failed for ${apk.name}: ${t.message}")
-                        }
-                    } else {
-                        convertedAny = true
-                    }
-                }
+        val summary = convertDirectoryPackages(File(path), "apk") { apk, jar ->
+            ApkConverter.convertApkToJar(apk.absolutePath, jar.absolutePath)
         }
         val result = AniyomiSourceMethods.loadExtensions(path)
-        if ((result == "[]" || result.isBlank()) && !convertedAny && conversionError != null) {
-            throw conversionError!!
+        if ((result == "[]" || result.isBlank()) && !summary.convertedAny && summary.lastError != null) {
+            throw summary.lastError!!
         }
         result
     }
@@ -221,18 +250,9 @@ private fun registerDefaultHandlers(router: MethodRouter) {
 
     // --- CloudStream ---
     fun convertPendingCs3InDir(dir: File) {
-        if (!dir.isDirectory) return
-        dir.listFiles { f -> f.isFile && f.extension.equals("cs3", ignoreCase = true) }
-            ?.forEach { cs3 ->
-                val jar = File(dir, "${cs3.nameWithoutExtension}.jar")
-                if (!jar.exists() || cs3.lastModified() > jar.lastModified()) {
-                    try {
-                        ApkConverter.convertCs3ToJar(cs3.absolutePath, jar.absolutePath)
-                    } catch (t: Throwable) {
-                        System.err.println("[RuntimeServer] CS3 conversion failed for ${cs3.name}: ${t.message}")
-                    }
-                }
-            }
+        convertDirectoryPackages(dir, "cs3") { cs3, jar ->
+            ApkConverter.convertCs3ToJar(cs3.absolutePath, jar.absolutePath)
+        }
     }
 
     router.register("csLoadPlugin") { args, _ ->
