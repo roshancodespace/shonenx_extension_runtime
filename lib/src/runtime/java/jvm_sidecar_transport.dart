@@ -34,6 +34,7 @@ class JvmSidecarTransport implements RuntimeTransport {
   final Map<String, Completer<dynamic>> _pending = {};
   final Map<String, StreamController<dynamic>> _streams = {};
   final Map<String, String> _tokenToRequestId = {};
+  final Map<String, ({String method, Map<String, dynamic> args})> _bootstrapCalls = {};
 
   JvmSidecarTransport({
     required this.javaExecutable,
@@ -106,6 +107,18 @@ class JvmSidecarTransport implements RuntimeTransport {
           logger.warning('JvmSidecar', 'Startup banner not seen within 10s; continuing');
         },
       );
+
+      if (_bootstrapCalls.isNotEmpty) {
+        logger.info('JvmSidecar', 'Replaying ${_bootstrapCalls.length} extension bootstrap call(s)');
+        await Future.wait(
+          _bootstrapCalls.values.map(
+            (c) => _invokeRaw(c.method, c.args).catchError((Object e) {
+              logger.warning('JvmSidecar', 'Failed to replay ${c.method}: $e');
+              return null;
+            }),
+          ),
+        );
+      }
 
       _initialized = true;
       completer.complete();
@@ -264,16 +277,23 @@ class JvmSidecarTransport implements RuntimeTransport {
     _tokenToRequestId.clear();
   }
 
-  @override
-  Future<dynamic> invoke(
+  static String? _bootstrapKey(String method, Map<String, dynamic> arguments) {
+    final folder = arguments['folderPath']?.toString();
+    if (folder == null || folder.isEmpty) return null;
+    return switch (method) {
+      'loadExtensions' => 'loadExtensions:${arguments['engine'] ?? ''}:$folder',
+      'kotatsuLoadExtensions' => 'kotatsuLoadExtensions:$folder',
+      'csGetInstalledPlugins' => 'csGetInstalledPlugins:$folder',
+      _ => null,
+    };
+  }
+
+  Future<dynamic> _invokeRaw(
     String method,
     Map<String, dynamic> arguments, {
     Duration timeout = const Duration(minutes: 2),
     CancellationToken? cancellationToken,
   }) async {
-    cancellationToken?.throwIfCancelled();
-    await _acquireOperation();
-    try {
     final reqId = (++_nextId).toString();
     final completer = Completer<dynamic>();
     _pending[reqId] = completer;
@@ -305,6 +325,32 @@ class JvmSidecarTransport implements RuntimeTransport {
         throw TimeoutException('JVM sidecar call "$method" timed out', timeout);
       },
     );
+  }
+
+  @override
+  Future<dynamic> invoke(
+    String method,
+    Map<String, dynamic> arguments, {
+    Duration timeout = const Duration(minutes: 2),
+    CancellationToken? cancellationToken,
+  }) async {
+    cancellationToken?.throwIfCancelled();
+    await _acquireOperation();
+    try {
+      final result = await _invokeRaw(
+        method,
+        arguments,
+        timeout: timeout,
+        cancellationToken: cancellationToken,
+      );
+      final key = _bootstrapKey(method, arguments);
+      if (key != null) {
+        _bootstrapCalls[key] = (
+          method: method,
+          args: Map<String, dynamic>.from(arguments),
+        );
+      }
+      return result;
     } finally {
       _releaseOperation();
     }
