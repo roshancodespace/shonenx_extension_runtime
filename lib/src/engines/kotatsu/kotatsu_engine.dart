@@ -72,6 +72,39 @@ class KotatsuEngine extends ExtensionEngine {
     return lower.endsWith('.json') || lower.contains('.json?');
   }
 
+  Future<bool> _isValidZipFile(File file) async {
+    if (!await file.exists()) return false;
+    final len = await file.length();
+    if (len < 4) return false;
+    final raf = await file.open();
+    try {
+      final header = await raf.read(4);
+      return header.length >= 2 && header[0] == 0x50 && header[1] == 0x4B;
+    } finally {
+      await raf.close();
+    }
+  }
+
+  Future<void> _deleteBundleFiles({bool keepPluginJar = false}) async {
+    final dir = _extDir;
+    if (dir == null) return;
+    final names = [
+      if (!keepPluginJar) 'plugin.jar',
+      'plugin_jvm.jar',
+      'kotatsu_extensions_cache.json',
+    ];
+    for (final name in names) {
+      final file = File(p.join(dir.path, name));
+      if (await file.exists()) {
+        try {
+          await file.delete();
+        } on FileSystemException {
+          // Best-effort cleanup.
+        }
+      }
+    }
+  }
+
   @override
   Future<ExtensionRepository> addRepository(
     String url, {
@@ -84,6 +117,7 @@ class KotatsuEngine extends ExtensionEngine {
     }
 
     final isJsonRepo = _isJsonRepoUrl(uri.toString());
+    List<ExtensionSource>? jarSources;
     if (isJsonRepo) {
       final res = await _ctx.httpClient
           .get(uri)
@@ -99,11 +133,48 @@ class KotatsuEngine extends ExtensionEngine {
       }
     } else {
       final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
+      final pendingFile = File(p.join(_extDir!.path, 'plugin.jar.pending'));
+      final backupFile = File(p.join(_extDir!.path, 'plugin.jar.bak'));
       final downloader = DownloadService(_ctx.httpClient);
-      await downloader.downloadFile(uri.toString(), jarFile.path);
-      final cacheFile = File(p.join(_extDir!.path, 'kotatsu_extensions_cache.json'));
-      if (await cacheFile.exists()) {
-        await cacheFile.delete();
+
+      await downloader.downloadFile(uri.toString(), pendingFile.path);
+      if (!await _isValidZipFile(pendingFile)) {
+        if (await pendingFile.exists()) await pendingFile.delete();
+        throw ExtensionInstallException(
+          'Downloaded Kotatsu repository file from $url is not a valid JAR/ZIP archive.',
+        );
+      }
+
+      final hadPrevious = await jarFile.exists();
+      if (hadPrevious) {
+        if (await backupFile.exists()) await backupFile.delete();
+        await jarFile.rename(backupFile.path);
+      }
+      await pendingFile.rename(jarFile.path);
+      await _deleteBundleFiles(keepPluginJar: true);
+
+      try {
+        final transport = await _ctx.runtimes.acquireTransport('jvm');
+        final raw = await transport.invoke('kotatsuLoadExtensions', {
+          'folderPath': _extDir!.path,
+        });
+        jarSources = _parseSources(raw, installed: false, repoUrl: uri.toString());
+        if (jarSources.isEmpty) {
+          throw ExtensionInstallException(
+            'Kotatsu repository JAR at $url was downloaded, but no parsers were discovered inside it.',
+          );
+        }
+        if (await backupFile.exists()) await backupFile.delete();
+      } catch (e) {
+        await _deleteBundleFiles();
+        if (hadPrevious && await backupFile.exists()) {
+          await backupFile.rename(jarFile.path);
+        }
+        if (e is ExtensionException) rethrow;
+        throw ExtensionInstallException(
+          'Failed to initialize Kotatsu repository JAR from $url: $e',
+          cause: e,
+        );
       }
     }
 
@@ -117,12 +188,58 @@ class KotatsuEngine extends ExtensionEngine {
     if (!repos.contains(repo)) {
       await _repoStore!.saveRepositories([...repos, repo]);
     }
-    await _repoStore!.clearCachedCatalog();
+    if (jarSources != null && repos.every((r) => !_isJsonRepoUrl(r.url))) {
+      await _repoStore!.saveCachedCatalog(jarSources);
+    } else {
+      await _repoStore!.clearCachedCatalog();
+    }
     return repo;
   }
 
   @override
-  Future<void> removeRepository(String url) async {
+  Future<List<ExtensionSource>> getRepositoryDependents(String url) async {
+    final installed = await _repoStore!.loadCachedCatalog('installed');
+    if (installed.isEmpty) return const [];
+    final repos = await getRepositories();
+
+    if (_isJsonRepoUrl(url)) {
+      return installed.where((s) => s.repoUrl == url).toList();
+    }
+
+    final hasRemainingJarRepo =
+        repos.any((r) => r.url != url && !_isJsonRepoUrl(r.url));
+    if (hasRemainingJarRepo) return const [];
+
+    return installed
+        .where((s) => s.metadata['sourceKind'] != 'json_site')
+        .toList();
+  }
+
+  @override
+  Future<void> removeRepository(String url, {bool force = false}) async {
+    final dependents = await getRepositoryDependents(url);
+    if (dependents.isNotEmpty && !force) {
+      final preview = dependents.take(5).map((e) => e.name).join(', ');
+      final suffix =
+          dependents.length > 5 ? ', and ${dependents.length - 5} more' : '';
+      throw RepositoryInUseException(
+        engineId: id,
+        repositoryUrl: url,
+        dependentExtensions: dependents,
+        message:
+            'Cannot remove Kotatsu repository because ${dependents.length} installed extension(s) depend on its JAR bundle ($preview$suffix).',
+      );
+    }
+
+    if (dependents.isNotEmpty && force) {
+      final dependentIds = dependents.map((e) => e.id).toSet();
+      final installed = await _repoStore!.loadCachedCatalog('installed');
+      await _repoStore!.saveCachedCatalog(
+        installed.where((s) => !dependentIds.contains(s.id)).toList(),
+        'installed',
+      );
+    }
+
     final repos = await getRepositories();
     final updated = repos.where((r) => r.url != url).toList();
     await _repoStore!.saveRepositories(updated);
@@ -130,10 +247,7 @@ class KotatsuEngine extends ExtensionEngine {
 
     final hasRemainingJarRepo = updated.any((r) => !_isJsonRepoUrl(r.url));
     if (!_isJsonRepoUrl(url) && !hasRemainingJarRepo) {
-      final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
-      if (await jarFile.exists()) {
-        await jarFile.delete();
-      }
+      await _deleteBundleFiles();
     }
   }
 
@@ -152,12 +266,13 @@ class KotatsuEngine extends ExtensionEngine {
     final all = <ExtensionSource>[];
 
     final jarFile = File(p.join(_extDir!.path, 'plugin.jar'));
+    final jarRepoUrl = repos.where((r) => !_isJsonRepoUrl(r.url)).firstOrNull?.url;
     if (await jarFile.exists()) {
       final transport = await _ctx.runtimes.acquireTransport('jvm');
       final raw = await transport.invoke('kotatsuLoadExtensions', {
         'folderPath': _extDir!.path,
       });
-      all.addAll(_parseSources(raw, installed: false));
+      all.addAll(_parseSources(raw, installed: false, repoUrl: jarRepoUrl));
     }
 
     for (final repo in repos.where((r) => _isJsonRepoUrl(r.url))) {
@@ -248,7 +363,11 @@ class KotatsuEngine extends ExtensionEngine {
     return savedInstalled.map((s) => s.copyWith(isInstalled: true)).toList();
   }
 
-  List<ExtensionSource> _parseSources(dynamic raw, {required bool installed}) {
+  List<ExtensionSource> _parseSources(
+    dynamic raw, {
+    required bool installed,
+    String? repoUrl,
+  }) {
     final list = TachiyomiModelMapper.decodeList(raw);
     return list.whereType<Map<dynamic, dynamic>>().map((item) {
       final map = Map<String, dynamic>.from(item);
@@ -261,6 +380,7 @@ class KotatsuEngine extends ExtensionEngine {
         version: map['version']?.toString() ?? '1.0.0',
         baseUrl: map['baseUrl']?.toString(),
         iconUrl: map['iconUrl']?.toString(),
+        repoUrl: repoUrl,
         isNsfw: map['isNsfw'] as bool? ?? false,
         isInstalled: installed,
         supportsPopular: map['supportsPopular'] as bool? ?? true,
@@ -321,16 +441,7 @@ class KotatsuEngine extends ExtensionEngine {
 
     final dir = _extDir;
     if (dir != null) {
-      for (final name in const ['plugin.jar', 'kotatsu_extensions_cache.json']) {
-        final file = File(p.join(dir.path, name));
-        if (await file.exists()) {
-          try {
-            await file.delete();
-          } on FileSystemException {
-            // Keep cleaning the remaining artifacts.
-          }
-        }
-      }
+      await _deleteBundleFiles();
     }
     return removed;
   }

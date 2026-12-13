@@ -46,8 +46,16 @@ abstract class ExtensionEngine {
     Set<MediaType>? mediaTypes,
   });
 
+  /// Returns installed extensions that directly depend on [url] (for example,
+  /// ecosystems whose parsers run directly out of a repository bundle).
+  Future<List<ExtensionSource>> getRepositoryDependents(String url) async =>
+      const [];
+
   /// Removes a previously added repository URL.
-  Future<void> removeRepository(String url);
+  ///
+  /// When [force] is `false`, engines whose installed extensions depend on the
+  /// repository artifact throw [RepositoryInUseException].
+  Future<void> removeRepository(String url, {bool force = false});
 
   /// Fetches available extensions from configured repositories.
   Future<List<ExtensionSource>> fetchAvailable({

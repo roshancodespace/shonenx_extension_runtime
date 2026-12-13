@@ -259,14 +259,28 @@ object KotatsuExtensionLoader {
             if (!folder.exists() || !folder.isDirectory) return@withLock emptyList()
 
             val cacheFile = File(folder, "kotatsu_extensions_cache.json")
-            if (cacheFile.exists()) {
+            val jars = folder.listFiles { file ->
+                file.isFile && (file.name == "plugin.jar" ||
+                    file.name == "kotatsu_plugin.jar" ||
+                    (file.extension == "jar" && file.name.contains("kotatsu")))
+            }?.toList() ?: emptyList()
+
+            if (jars.isEmpty()) {
+                loadedParsers.clear()
+                sourceIdToClassName.clear()
+                classLoaders.clear()
+                return@withLock emptyList()
+            }
+
+            val cacheIsFresh = cacheFile.exists() && jars.none { it.lastModified() > cacheFile.lastModified() }
+            if (cacheIsFresh) {
                 try {
                     val cachedText = cacheFile.readText()
                     val jsonArray = org.json.JSONArray(cachedText)
                     if (jsonArray.length() > 0) {
                     val cachedList = mutableListOf<Map<String, Any?>>()
                     
-                    folder.listFiles { file -> file.name == "plugin.jar" || file.name == "kotatsu_plugin.jar" || (file.extension == "jar" && file.name.contains("kotatsu")) }?.forEach { jar ->
+                    jars.forEach { jar ->
                         try {
                             val tempJar = File(context.cacheDir, "kotatsu_${jar.name}")
                             if (tempJar.exists()) {
@@ -317,8 +331,10 @@ object KotatsuExtensionLoader {
             }
 
             val list = mutableListOf<Map<String, Any?>>()
+            var lastError: Throwable? = null
+            var totalErrors = 0
 
-            folder.listFiles { file -> file.name == "plugin.jar" || file.name == "kotatsu_plugin.jar" || (file.extension == "jar" && file.name.contains("kotatsu")) }?.forEach { jar ->
+            jars.forEach { jar ->
                 System.err.println("[Kotatsu-Android] Scanning JAR: ${jar.name}")
                 
                 try {
@@ -488,8 +504,11 @@ object KotatsuExtensionLoader {
                             }
                         } catch (e: Throwable) {
                             errorCount++
+                            totalErrors++
+                            val real = if (e is java.lang.reflect.InvocationTargetException) (e.targetException ?: e) else e
+                            if (lastError == null) lastError = real
                             if (errorCount <= maxErrorsToLog) {
-                                System.err.println("  [Kotatsu-Android] Failed to load/verify class $className: ${e.message} (${e.javaClass.name})")
+                                System.err.println("  [Kotatsu-Android] Failed to load/verify class $className: ${real.message} (${real.javaClass.name})")
                             }
                         }
                     }
@@ -498,8 +517,17 @@ object KotatsuExtensionLoader {
                     }
                     classLoaders[jar.absolutePath] = classLoader
                 } catch (e: Throwable) {
+                    totalErrors++
+                    if (lastError == null) lastError = e
                     System.err.println("  [Kotatsu-Android] Error processing ${jar.name}: ${e.message}")
                 }
+            }
+
+            if (list.isEmpty() && totalErrors > 0) {
+                throw IllegalStateException(
+                    "Failed to load Kotatsu parsers ($totalErrors error(s)): " +
+                        "${lastError?.javaClass?.simpleName}: ${lastError?.message}"
+                )
             }
 
             System.err.println("[Kotatsu-Android] Scan complete. Found ${list.size} sources.")
@@ -522,160 +550,151 @@ object KotatsuExtensionLoader {
         }
     }
 
-    suspend fun getPopular(sourceId: String, page: Int): Map<String, Any?> = withContext(Dispatchers.IO) {
-        val parser = getOrLoadParser(sourceId) ?: return@withContext mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
-        try {
-            val offset = (page - 1) * getPageSize(parser)
-            val list = parser.getList(offset, SortOrder.POPULARITY, MangaListFilter.EMPTY)
-            val mappedList = list.map { m ->
-                mapOf(
-                    "title" to m.title,
-                    "url" to m.url,
-                    "cover" to m.coverUrl
-                )
-            }
-            mapOf("list" to mappedList, "hasNextPage" to list.isNotEmpty())
-        } catch (e: Exception) {
-            e.printStackTrace()
-            mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+    private fun pickSortOrder(parser: MangaParser, vararg preferred: SortOrder): SortOrder {
+        val available = parser.availableSortOrders
+        for (order in preferred) {
+            if (order in available) return order
         }
+        return available.firstOrNull() ?: preferred.first()
+    }
+
+    suspend fun getPopular(sourceId: String, page: Int): Map<String, Any?> = withContext(Dispatchers.IO) {
+        val parser = getOrLoadParser(sourceId)
+            ?: throw IllegalStateException("Kotatsu parser '$sourceId' is not loaded")
+        val offset = (page - 1) * getPageSize(parser)
+        val sort = pickSortOrder(parser, SortOrder.POPULARITY, SortOrder.UPDATED)
+        val list = parser.getList(offset, sort, MangaListFilter.EMPTY)
+        val mappedList = list.map { m ->
+            mapOf(
+                "title" to m.title,
+                "url" to m.url,
+                "cover" to m.coverUrl
+            )
+        }
+        mapOf("list" to mappedList, "hasNextPage" to list.isNotEmpty())
     }
 
     suspend fun getLatestUpdates(sourceId: String, page: Int): Map<String, Any?> = withContext(Dispatchers.IO) {
-        val parser = getOrLoadParser(sourceId) ?: return@withContext mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
-        try {
-            val offset = (page - 1) * getPageSize(parser)
-            val list = parser.getList(offset, SortOrder.UPDATED, MangaListFilter.EMPTY)
-            val mappedList = list.map { m ->
-                mapOf(
-                    "title" to m.title,
-                    "url" to m.url,
-                    "cover" to m.coverUrl
-                )
-            }
-            mapOf("list" to mappedList, "hasNextPage" to list.isNotEmpty())
-        } catch (e: Exception) {
-            e.printStackTrace()
-            mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+        val parser = getOrLoadParser(sourceId)
+            ?: throw IllegalStateException("Kotatsu parser '$sourceId' is not loaded")
+        val offset = (page - 1) * getPageSize(parser)
+        val sort = pickSortOrder(parser, SortOrder.UPDATED, SortOrder.NEWEST, SortOrder.POPULARITY)
+        val list = parser.getList(offset, sort, MangaListFilter.EMPTY)
+        val mappedList = list.map { m ->
+            mapOf(
+                "title" to m.title,
+                "url" to m.url,
+                "cover" to m.coverUrl
+            )
         }
+        mapOf("list" to mappedList, "hasNextPage" to list.isNotEmpty())
     }
 
     suspend fun search(sourceId: String, query: String, page: Int): Map<String, Any?> = withContext(Dispatchers.IO) {
-        val parser = getOrLoadParser(sourceId) ?: return@withContext mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
-        try {
-            val offset = (page - 1) * getPageSize(parser)
-            val filter = MangaListFilter(query = query)
-            val list = parser.getList(offset, SortOrder.RELEVANCE, filter)
-            val mappedList = list.map { m ->
-                mapOf(
-                    "title" to m.title,
-                    "url" to m.url,
-                    "cover" to m.coverUrl
-                )
-            }
-            mapOf("list" to mappedList, "hasNextPage" to list.isNotEmpty())
-        } catch (e: Exception) {
-            e.printStackTrace()
-            mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+        val parser = getOrLoadParser(sourceId)
+            ?: throw IllegalStateException("Kotatsu parser '$sourceId' is not loaded")
+        val offset = (page - 1) * getPageSize(parser)
+        val filter = MangaListFilter(query = query)
+        val sort = pickSortOrder(parser, SortOrder.RELEVANCE, SortOrder.POPULARITY, SortOrder.UPDATED)
+        val list = parser.getList(offset, sort, filter)
+        val mappedList = list.map { m ->
+            mapOf(
+                "title" to m.title,
+                "url" to m.url,
+                "cover" to m.coverUrl
+            )
         }
+        mapOf("list" to mappedList, "hasNextPage" to list.isNotEmpty())
     }
 
     suspend fun getDetails(sourceId: String, url: String, title: String, cover: String): Map<String, Any?> = withContext(Dispatchers.IO) {
-        val parser = getOrLoadParser(sourceId) ?: return@withContext emptyMap()
-        try {
-            val dummyManga = Manga(
-                id = 0L,
-                title = title,
-                altTitles = emptySet(),
-                url = url,
-                publicUrl = "",
-                rating = 0f,
-                contentRating = null,
-                coverUrl = cover,
-                tags = emptySet(),
-                state = null,
-                authors = emptySet(),
-                source = parser.source
-            )
-            val details = parser.getDetails(dummyManga)
-            val chapters = details.chapters.orEmpty().reversed()
-            val mappedChapters = chapters.map { ch ->
-                val chNum = ch.number
-                mapOf(
-                    "name" to (ch.title ?: "Chapter $chNum"),
-                    "url" to ch.url,
-                    "chapter_number" to chNum,
-                    "episode_number" to chNum,
-                    "date_upload" to ch.uploadDate,
-                    "scanlator" to (ch.scanlator ?: "")
-                )
-            }
-
-            val statusVal = when (details.state) {
-                MangaState.ONGOING -> 1
-                MangaState.FINISHED -> 2
-                else -> 0
-            }
-
+        val parser = getOrLoadParser(sourceId)
+            ?: throw IllegalStateException("Kotatsu parser '$sourceId' is not loaded")
+        val dummyManga = Manga(
+            id = 0L,
+            title = title,
+            altTitles = emptySet(),
+            url = url,
+            publicUrl = "",
+            rating = 0f,
+            contentRating = null,
+            coverUrl = cover,
+            tags = emptySet(),
+            state = null,
+            authors = emptySet(),
+            source = parser.source
+        )
+        val details = parser.getDetails(dummyManga)
+        val chapters = details.chapters.orEmpty().reversed()
+        val mappedChapters = chapters.map { ch ->
+            val chNum = ch.number
             mapOf(
-                "title" to details.title,
-                "url" to details.url,
-                "cover" to (details.largeCoverUrl ?: details.coverUrl ?: cover),
-                "description" to (details.description ?: ""),
-                "author" to (details.authors.firstOrNull() ?: ""),
-                "artist" to "",
-                "genre" to details.tags.map { it.title },
-                "status" to statusVal,
-                "episodes" to mappedChapters
+                "name" to (ch.title ?: "Chapter $chNum"),
+                "url" to ch.url,
+                "chapter_number" to chNum,
+                "episode_number" to chNum,
+                "date_upload" to ch.uploadDate,
+                "scanlator" to (ch.scanlator ?: "")
             )
-        } catch (e: Exception) {
-            e.printStackTrace()
-            emptyMap()
         }
+
+        val statusVal = when (details.state) {
+            MangaState.ONGOING -> 1
+            MangaState.FINISHED -> 2
+            else -> 0
+        }
+
+        mapOf(
+            "title" to details.title,
+            "url" to details.url,
+            "cover" to (details.largeCoverUrl ?: details.coverUrl ?: cover),
+            "description" to (details.description ?: ""),
+            "author" to (details.authors.firstOrNull() ?: ""),
+            "artist" to "",
+            "genre" to details.tags.map { it.title },
+            "status" to statusVal,
+            "episodes" to mappedChapters
+        )
     }
 
     suspend fun getPageList(sourceId: String, url: String, name: String): List<Map<String, Any?>> = withContext(Dispatchers.IO) {
-        val parser = getOrLoadParser(sourceId) ?: return@withContext emptyList()
-        try {
-            val dummyChapter = MangaChapter(
-                id = 0L,
-                title = name,
-                number = 0f,
-                volume = 0,
-                url = url,
-                scanlator = null,
-                uploadDate = 0L,
-                branch = null,
-                source = parser.source
-            )
-            val pages = parser.getPages(dummyChapter)
-            val pageUrls = coroutineScope {
-                pages.map { page ->
-                    async {
-                        try {
-                            parser.getPageUrl(page)
-                        } catch (e: Exception) {
-                            page.url
-                        }
+        val parser = getOrLoadParser(sourceId)
+            ?: throw IllegalStateException("Kotatsu parser '$sourceId' is not loaded")
+        val dummyChapter = MangaChapter(
+            id = 0L,
+            title = name,
+            number = 0f,
+            volume = 0,
+            url = url,
+            scanlator = null,
+            uploadDate = 0L,
+            branch = null,
+            source = parser.source
+        )
+        val pages = parser.getPages(dummyChapter)
+        val pageUrls = coroutineScope {
+            pages.map { page ->
+                async {
+                    try {
+                        parser.getPageUrl(page)
+                    } catch (_: Exception) {
+                        page.url
                     }
-                }.awaitAll()
-            }
+                }
+            }.awaitAll()
+        }
 
-            val headers = try {
-                parser.getRequestHeaders().names().associateWith { parser.getRequestHeaders()[it] ?: "" }
-            } catch (e: Exception) {
-                emptyMap<String, String>()
-            }
+        val headers = try {
+            parser.getRequestHeaders().names().associateWith { parser.getRequestHeaders()[it] ?: "" }
+        } catch (_: Exception) {
+            emptyMap<String, String>()
+        }
 
-            pageUrls.map { pUrl ->
-                mapOf(
-                    "url" to pUrl,
-                    "headers" to headers
-                )
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            emptyList()
+        pageUrls.map { pUrl ->
+            mapOf(
+                "url" to pUrl,
+                "headers" to headers
+            )
         }
     }
 }
@@ -723,7 +742,7 @@ class KotatsuMangaParserWrapper(
         val contentTypeVal = try {
             val rawContentType = rawSource.javaClass.getMethod("getContentType").invoke(rawSource)
             val ctName = rawContentType.javaClass.getMethod("name").invoke(rawContentType) as String
-            ContentType.valueOf(ctName)
+            runCatching { ContentType.valueOf(ctName) }.getOrDefault(ContentType.OTHER)
         } catch (e: Exception) {
             ContentType.OTHER
         }
@@ -740,10 +759,10 @@ class KotatsuMangaParserWrapper(
     override val availableSortOrders: Set<SortOrder> by lazy {
         try {
             val rawSet = rawParser.javaClass.getMethod("getAvailableSortOrders").invoke(rawParser) as Set<*>
-            rawSet.map { rawOrder ->
-                val name = rawOrder!!.javaClass.getMethod("name").invoke(rawOrder) as String
-                SortOrder.valueOf(name)
-            }.toSet()
+            rawSet.mapNotNull { rawOrder ->
+                val name = rawOrder?.javaClass?.getMethod("name")?.invoke(rawOrder) as? String ?: return@mapNotNull null
+                runCatching { SortOrder.valueOf(name) }.getOrNull()
+            }.toSet().ifEmpty { setOf(SortOrder.POPULARITY) }
         } catch (e: Exception) {
             setOf(SortOrder.POPULARITY)
         }

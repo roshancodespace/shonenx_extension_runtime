@@ -89,7 +89,7 @@ class CloudStreamEngine extends ExtensionEngine {
   }
 
   @override
-  Future<void> removeRepository(String url) async {
+  Future<void> removeRepository(String url, {bool force = false}) async {
     final normalized = url.trim().replaceFirst('cloudstreamrepo://', '');
     final repos = await getRepositories();
     await _repoStore!.saveRepositories(

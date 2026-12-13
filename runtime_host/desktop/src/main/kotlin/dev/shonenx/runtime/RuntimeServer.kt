@@ -7,6 +7,7 @@ import com.anymex.desktop.cloudstream.CloudStreamExtensionLoader
 import java.io.File
 import com.anymex.desktop.kotatsu.KotatsuExtensionLoader
 import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
@@ -18,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -27,6 +29,7 @@ import uy.kohesive.injekt.api.get
 import java.io.PrintStream
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.system.exitProcess
 
 /** Handler signature for modular runtime RPC methods. */
 fun interface MethodHandler {
@@ -58,6 +61,8 @@ private fun registerDefaultHandlers(router: MethodRouter) {
     router.register("loadExtensions") { args, _ ->
         val path = if (args.has("folderPath")) args.str("folderPath") else args.str("path")
         val dir = File(path)
+        var conversionError: Throwable? = null
+        var convertedAny = false
         if (dir.isDirectory) {
             dir.listFiles { f -> f.isFile && f.extension.equals("apk", ignoreCase = true) }
                 ?.forEach { apk ->
@@ -65,13 +70,25 @@ private fun registerDefaultHandlers(router: MethodRouter) {
                     if (!jar.exists() || apk.lastModified() > jar.lastModified()) {
                         try {
                             ApkConverter.convertApkToJar(apk.absolutePath, jar.absolutePath)
+                            convertedAny = true
                         } catch (t: Throwable) {
+                            conversionError = t
                             System.err.println("[RuntimeServer] APK conversion failed for ${apk.name}: ${t.message}")
                         }
+                    } else {
+                        convertedAny = true
                     }
                 }
         }
-        AniyomiSourceMethods.loadExtensions(path)
+        val result = AniyomiSourceMethods.loadExtensions(path)
+        if ((result == "[]" || result.isBlank()) && !convertedAny && conversionError != null) {
+            throw conversionError!!
+        }
+        result
+    }
+    router.register("unloadExtension") { args, _ ->
+        AniyomiSourceMethods.unloadExtension(args.str("sourceId"))
+        true
     }
     router.register("getPopular") { args, _ ->
         AniyomiSourceMethods.fetchPopular(args.str("sourceId"), args.int("page", 1), args.bool("isAnime", true))
@@ -96,7 +113,7 @@ private fun registerDefaultHandlers(router: MethodRouter) {
             media.str("title"),
             media.str("thumbnail_url"),
             args.bool("isAnime", true),
-            media.str("description"),
+            media.str("memo").ifEmpty { media.str("description") },
         )
     }
     router.register("getVideoList") { args, _ ->
@@ -105,27 +122,57 @@ private fun registerDefaultHandlers(router: MethodRouter) {
     }
     router.register("aniyomiGetVideoListStream") { args, emit ->
         val ep = args.getAsJsonObject("episode") ?: JsonObject()
-        val videos = AniyomiSourceMethods.fetchVideoList(args.str("sourceId"), ep.str("url"), ep.str("name"))
-        if (videos is List<*>) {
-            videos.forEach { emit(it) }
-        }
+        val raw = AniyomiSourceMethods.fetchVideoList(args.str("sourceId"), ep.str("url"), ep.str("name"))
+        val arr = try { sharedGson.fromJson(raw, JsonArray::class.java) } catch (_: Throwable) { null }
+        arr?.forEach { emit(it) }
         "completed"
     }
     router.register("getPageList") { args, _ ->
         val ep = args.getAsJsonObject("episode") ?: JsonObject()
-        AniyomiSourceMethods.fetchPageList(args.str("sourceId"), ep.str("url"), ep.str("name"))
+        AniyomiSourceMethods.fetchPageList(
+            args.str("sourceId"),
+            ep.str("url"),
+            ep.str("name"),
+            ep.str("memo").ifEmpty { ep.str("description") },
+        )
     }
     router.register("getFilterList") { args, _ ->
         AniyomiSourceMethods.getFilterList(args.str("sourceId"), args.bool("isAnime", true))
     }
     router.register("getPreference") { args, _ ->
-        DesktopExtensionLoader.executeMethod("getPreference", args, null)
+        AniyomiSourceMethods.getPreferences(args.str("sourceId"), args.bool("isAnime", true))
     }
     router.register("setPreference") { args, _ ->
-        DesktopExtensionLoader.executeMethod("setPreference", args, null)
+        val value = args.get("value")
+        val actualValue: Any? = when {
+            value == null || value.isJsonNull -> null
+            value.isJsonPrimitive -> {
+                val p = value.asJsonPrimitive
+                when {
+                    p.isBoolean -> p.asBoolean
+                    p.isNumber -> {
+                        val n = p.asNumber
+                        if (n.toDouble() == n.toInt().toDouble()) n.toInt() else n.toDouble()
+                    }
+                    else -> p.asString
+                }
+            }
+            value.isJsonArray -> value.asJsonArray.map { it.asString }.toSet()
+            else -> value.toString()
+        }
+        AniyomiSourceMethods.savePreference(
+            args.str("sourceId"),
+            args.str("key"),
+            actualValue,
+            args.bool("isAnime", true),
+        ) == "success"
     }
     router.register("getImageBytes") { args, _ ->
-        DesktopExtensionLoader.executeMethod("getImageBytes", args, null)
+        AniyomiSourceMethods.fetchImageBytes(
+            args.str("sourceId"),
+            args.bool("isAnime", false),
+            args.str("url"),
+        )
     }
 
     // --- Kotatsu ---
@@ -153,7 +200,23 @@ private fun registerDefaultHandlers(router: MethodRouter) {
         KotatsuExtensionLoader.getPageList(args.str("sourceId"), args.str("url"), args.str("name"))
     }
     router.register("kotatsuGetImageBytes") { args, _ ->
-        DesktopExtensionLoader.executeMethod("kotatsuGetImageBytes", args, null)
+        val url = args.str("url")
+        if (url.isBlank()) return@register null
+        val sourceId = args.str("sourceId")
+        val parser = KotatsuExtensionLoader.getOrLoadParser(sourceId)
+        val reqBuilder = okhttp3.Request.Builder().url(url)
+        if (parser != null) {
+            reqBuilder.headers(parser.getRequestHeaders())
+        }
+        KotatsuExtensionLoader.DesktopMangaLoaderContext.httpClient
+            .newCall(reqBuilder.build())
+            .execute()
+            .use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Image request failed with HTTP ${resp.code} for $url")
+                }
+                resp.body.bytes().map { it.toInt() and 0xFF }
+            }
     }
 
     // --- CloudStream ---
@@ -237,10 +300,18 @@ private fun registerDefaultHandlers(router: MethodRouter) {
         DesktopExtensionLoader.executeMethod("setUserAgent", args, null)
     }
     router.register("clearCookies") { args, _ ->
-        DesktopExtensionLoader.executeMethod("clearCookies", args, null)
+        val url = args.str("url")
+        val store = NetworkHelper.sharedCookieManager.cookieStore
+        if (url.isBlank()) {
+            store.removeAll()
+        } else {
+            val uri = URI(url)
+            store.get(uri).toList().forEach { store.remove(uri, it) }
+        }
+        true
     }
-    router.register("setDns") { args, _ ->
-        DesktopExtensionLoader.executeMethod("setDns", args, null)
+    router.register("setDns") { _, _ ->
+        false
     }
 }
 
@@ -436,4 +507,6 @@ fun main() = runBlocking {
             }
         }
     }
+    scope.cancel()
+    exitProcess(0)
 }

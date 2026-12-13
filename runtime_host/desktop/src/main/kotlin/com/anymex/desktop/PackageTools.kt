@@ -55,8 +55,9 @@ object PackageTools {
                 val meta = metaDataOf(parsed.manifestXml)
                 val pkgName = parsed.apkMeta.packageName
                 val animeClass = meta[MD_ANIME_SOURCE_CLASS]
+                val animeFactory = meta[MD_ANIME_SOURCE_FACTORY]
                 val mangaClass = meta[MD_SOURCE_CLASS]
-                val isAnime = !animeClass.isNullOrEmpty()
+                val isAnime = !animeClass.isNullOrEmpty() || !animeFactory.isNullOrEmpty()
 
                 val sourceClasses = (if (isAnime) animeClass else mangaClass)
                     ?.split(";")

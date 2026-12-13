@@ -11,6 +11,8 @@ public enum class ContentType {
 
 	MANHUA,
 
+	BOOK,
+
 	/**
 	 * Use this if the source provides mostly nsfw content.
 	 */

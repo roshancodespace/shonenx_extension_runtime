@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../core/errors.dart';
 import '../models/media_models.dart';
 
 /// Maps JSON payloads from Tachiyomi/Mihon/Aniyomi JVM runtimes to framework models.
@@ -29,16 +30,30 @@ class TachiyomiModelMapper {
   }
 
   static List<dynamic> decodeList(dynamic raw) {
+    if (raw is Map && raw['error'] != null) {
+      throw RuntimeExecutionException(raw['error'].toString());
+    }
     if (raw is List) return raw;
     if (raw is String && raw.isNotEmpty) {
       final decoded = jsonDecode(raw);
+      if (decoded is Map && decoded['error'] != null) {
+        throw RuntimeExecutionException(decoded['error'].toString());
+      }
       if (decoded is List) return decoded;
     }
     return const [];
   }
 
+  static void _throwIfErrorMap(Map<String, dynamic> map) {
+    final err = map['error'];
+    if (err != null && err.toString().trim().isNotEmpty) {
+      throw RuntimeExecutionException(err.toString());
+    }
+  }
+
   static MediaPage parseMediaPage(dynamic raw) {
     final map = decodeMap(raw);
+    _throwIfErrorMap(map);
     final list = (map['list'] ?? map['mangas'] ?? map['animes'] ?? const []) as List<dynamic>;
     final items = list
         .whereType<Map<dynamic, dynamic>>()
@@ -81,6 +96,7 @@ class TachiyomiModelMapper {
 
   static MediaDetail parseMediaDetail(dynamic raw) {
     final map = decodeMap(raw);
+    _throwIfErrorMap(map);
     final item = parseMediaItem(map);
     final rawEpisodes = (map['episodes'] ?? map['chapters'] ?? const []) as List<dynamic>;
     final episodes = rawEpisodes.whereType<Map<dynamic, dynamic>>().map((e) {

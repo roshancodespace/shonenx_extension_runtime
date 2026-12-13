@@ -92,7 +92,7 @@ class MihonEngine extends ExtensionEngine {
   }
 
   @override
-  Future<void> removeRepository(String url) async {
+  Future<void> removeRepository(String url, {bool force = false}) async {
     final normalized = TachiyomiRepoParser.normalizeIndexUrl(url);
     final repos = await getRepositories();
     final updated = repos.where((r) => r.url != normalized && r.url != url).toList();
@@ -121,6 +121,8 @@ class MihonEngine extends ExtensionEngine {
 
     final parser = TachiyomiRepoParser(_ctx.httpClient);
     final all = <ExtensionSource>[];
+    Object? lastError;
+    var succeeded = 0;
 
     for (final repo in repos) {
       try {
@@ -134,9 +136,15 @@ class MihonEngine extends ExtensionEngine {
             all.add(entry.toExtensionSource(engineId: id));
           }
         }
+        succeeded++;
       } catch (e) {
+        lastError = e;
         _ctx.logger.warning(id, 'Failed to fetch repo ${repo.url}: $e');
       }
+    }
+
+    if (succeeded == 0 && lastError != null) {
+      throw lastError;
     }
 
     await _repoStore!.saveCachedCatalog(all);
@@ -230,6 +238,13 @@ class MihonEngine extends ExtensionEngine {
 
   @override
   Future<void> uninstall(ExtensionSource source) async {
+    try {
+      final runtime = _ctx.runtimes.find('jvm');
+      final transport = runtime?.transport;
+      if (transport != null && (runtime?.status.isReady ?? false)) {
+        await transport.invoke('unloadExtension', {'sourceId': source.id});
+      }
+    } catch (_) {}
     final apkName = source.metadata['apkName']?.toString();
     final candidates = <String>{
       if (source.metadata['pkgName'] != null &&

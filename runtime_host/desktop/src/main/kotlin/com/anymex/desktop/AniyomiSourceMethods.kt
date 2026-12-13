@@ -181,30 +181,24 @@ object AniyomiSourceMethods {
             else -> isAnimeObj.toString().toBoolean()
         }
         System.err.println("[INFO] fetchPopular called for source '$className' (page $page, isAnime: $anime)")
-        return try {
+        try {
             if (anime) {
                 val source = DesktopExtensionLoader.loadedAnimeSources[className] as? AnimeCatalogueSource
-                    ?: run {
-                        System.err.println("[WARN] AnimeCatalogueSource not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedAnimeSources.keys}")
-                        return "{\"list\": [], \"hasNextPage\": false}"
-                    }
+                    ?: throw IllegalStateException("Anime source '$className' is not loaded")
                 val result = source.getPopularAnime(page)
                 val map = mapOf("list" to result.animes.map { it.toDetailsMap() }, "hasNextPage" to result.hasNextPage)
-                gson.toJson(map)
+                return gson.toJson(map)
             } else {
                 val source = DesktopExtensionLoader.loadedMangaSources[className] as? CatalogueSource
-                    ?: run {
-                        System.err.println("[WARN] CatalogueSource (Manga) not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedMangaSources.keys}")
-                        return "{\"list\": [], \"hasNextPage\": false}"
-                    }
+                    ?: throw IllegalStateException("Manga source '$className' is not loaded")
                 val result = source.getPopularManga(page)
                 val map = mapOf("list" to result.mangas.map { it.toDetailsMap() }, "hasNextPage" to result.hasNextPage)
-                gson.toJson(map)
+                return gson.toJson(map)
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             System.err.println("[ERROR] fetchPopular failed for source '$className' (page $page, isAnime: $anime): ${e.javaClass.simpleName}: ${e.message}")
-            e.printStackTrace()
-            gson.toJson(mapOf("list" to emptyList<Any>(), "hasNextPage" to false, "error" to (e.message ?: e.javaClass.simpleName)))
+            e.printStackTrace(System.err)
+            throw e
         }
     }
 
@@ -215,28 +209,22 @@ object AniyomiSourceMethods {
             else -> isAnimeObj.toString().toBoolean()
         }
         System.err.println("[INFO] fetchLatestUpdates called for source '$className' (page $page, isAnime: $anime)")
-        return try {
+        try {
             if (anime) {
                 val source = DesktopExtensionLoader.loadedAnimeSources[className] as? AnimeCatalogueSource
-                    ?: run {
-                        System.err.println("[WARN] AnimeCatalogueSource not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedAnimeSources.keys}")
-                        return "{\"list\": [], \"hasNextPage\": false}"
-                    }
+                    ?: throw IllegalStateException("Anime source '$className' is not loaded")
                 val result = source.getLatestUpdates(page)
-                gson.toJson(mapOf("list" to result.animes.map { it.toDetailsMap() }, "hasNextPage" to result.hasNextPage))
+                return gson.toJson(mapOf("list" to result.animes.map { it.toDetailsMap() }, "hasNextPage" to result.hasNextPage))
             } else {
                 val source = DesktopExtensionLoader.loadedMangaSources[className] as? CatalogueSource
-                    ?: run {
-                        System.err.println("[WARN] CatalogueSource (Manga) not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedMangaSources.keys}")
-                        return "{\"list\": [], \"hasNextPage\": false}"
-                    }
+                    ?: throw IllegalStateException("Manga source '$className' is not loaded")
                 val result = source.getLatestUpdates(page)
-                gson.toJson(mapOf("list" to result.mangas.map { it.toDetailsMap() }, "hasNextPage" to result.hasNextPage))
+                return gson.toJson(mapOf("list" to result.mangas.map { it.toDetailsMap() }, "hasNextPage" to result.hasNextPage))
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             System.err.println("[ERROR] fetchLatestUpdates failed for source '$className' (page $page, isAnime: $anime): ${e.javaClass.simpleName}: ${e.message}")
-            e.printStackTrace()
-            gson.toJson(mapOf("list" to emptyList<Any>(), "hasNextPage" to false, "error" to (e.message ?: e.javaClass.simpleName)))
+            e.printStackTrace(System.err)
+            throw e
         }
     }
 
@@ -247,36 +235,30 @@ object AniyomiSourceMethods {
             else -> isAnimeObj.toString().toBoolean()
         }
         System.err.println("[INFO] search called for source '$className' (query '$query', page $page, isAnime: $anime)")
-        return try {
+        try {
             if (anime) {
                 val source = DesktopExtensionLoader.loadedAnimeSources[className] as? AnimeCatalogueSource
-                    ?: run {
-                        System.err.println("[WARN] AnimeCatalogueSource not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedAnimeSources.keys}")
-                        return "{\"list\": [], \"hasNextPage\": false}"
-                    }
-                val filters = try { source.getFilterList() } catch (t: Throwable) { eu.kanade.tachiyomi.animesource.model.AnimeFilterList() }
+                    ?: throw IllegalStateException("Anime source '$className' is not loaded")
+                val filters = try { source.getFilterList() } catch (_: Throwable) { eu.kanade.tachiyomi.animesource.model.AnimeFilterList() }
                 if (filtersJson != null) {
                     applyAnimeFilters(filters, filtersJson)
                 }
                 val result = source.getSearchAnime(page, query, filters)
-                gson.toJson(mapOf("list" to result.animes.map { it.toDetailsMap() }, "hasNextPage" to result.hasNextPage))
+                return gson.toJson(mapOf("list" to result.animes.map { it.toDetailsMap() }, "hasNextPage" to result.hasNextPage))
             } else {
                 val source = DesktopExtensionLoader.loadedMangaSources[className] as? CatalogueSource
-                    ?: run {
-                        System.err.println("[WARN] CatalogueSource (Manga) not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedMangaSources.keys}")
-                        return "{\"list\": [], \"hasNextPage\": false}"
-                    }
-                val filters = try { source.getFilterList() } catch (t: Throwable) { eu.kanade.tachiyomi.source.model.FilterList() }
+                    ?: throw IllegalStateException("Manga source '$className' is not loaded")
+                val filters = try { source.getFilterList() } catch (_: Throwable) { eu.kanade.tachiyomi.source.model.FilterList() }
                 if (filtersJson != null) {
                     applyMangaFilters(filters, filtersJson)
                 }
                 val result = source.getSearchManga(page, query, filters)
-                gson.toJson(mapOf("list" to result.mangas.map { it.toDetailsMap() }, "hasNextPage" to result.hasNextPage))
+                return gson.toJson(mapOf("list" to result.mangas.map { it.toDetailsMap() }, "hasNextPage" to result.hasNextPage))
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             System.err.println("[ERROR] search failed for source '$className' (query '$query', page $page, isAnime: $anime): ${e.javaClass.simpleName}: ${e.message}")
-            e.printStackTrace()
-            gson.toJson(mapOf("list" to emptyList<Any>(), "hasNextPage" to false, "error" to (e.message ?: e.javaClass.simpleName)))
+            e.printStackTrace(System.err)
+            throw e
         }
     }
 
@@ -386,7 +368,7 @@ object AniyomiSourceMethods {
             else -> isAnimeObj.toString().toBoolean()
         }
         System.err.println("[INFO] fetchDetails called for source '$className' (url '$url', title '$title', isAnime: $anime)")
-        return try {
+        try {
             val map = mutableMapOf<String, Any?>()
             val parsedMemo = rawMemo?.takeIf { it.isNotBlank() }?.let { raw ->
                 try {
@@ -399,10 +381,7 @@ object AniyomiSourceMethods {
             }
             if (anime) {
                 val source = DesktopExtensionLoader.loadedAnimeSources[className]
-                    ?: run {
-                        System.err.println("[WARN] AnimeSource not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedAnimeSources.keys}")
-                        return "{}"
-                    }
+                    ?: throw IllegalStateException("Anime source '$className' is not loaded")
                 val bUrl = (source as? AnimeHttpSource)?.baseUrl
                 val normUrl = normalizeMediaUrl(url, bUrl)
                 val animeObj = SAnime.create().apply {
@@ -443,10 +422,7 @@ object AniyomiSourceMethods {
                 map["episodes"] = episodes.map { it.toDetailsMap() }
             } else {
                 val source = DesktopExtensionLoader.loadedMangaSources[className]
-                    ?: run {
-                        System.err.println("[WARN] MangaSource not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedMangaSources.keys}")
-                        return "{}"
-                    }
+                    ?: throw IllegalStateException("Manga source '$className' is not loaded")
                 val bUrl = (source as? HttpSource)?.baseUrl
                 val normUrl = normalizeMediaUrl(url, bUrl)
                 val manga = SManga.create().apply {
@@ -492,11 +468,11 @@ object AniyomiSourceMethods {
                 }
                 map["episodes"] = chapters!!.map { it.toDetailsMap() }
             }
-            gson.toJson(map)
-        } catch (e: Exception) {
+            return gson.toJson(map)
+        } catch (e: Throwable) {
             System.err.println("[ERROR] fetchDetails failed for source '$className' (url '$url'): ${e.javaClass.simpleName}: ${e.message}")
-            e.printStackTrace()
-            gson.toJson(mapOf("error" to (e.message ?: e.javaClass.simpleName)))
+            e.printStackTrace(System.err)
+            throw e
         }
     }
 
@@ -523,12 +499,9 @@ object AniyomiSourceMethods {
 
     suspend fun fetchVideoList(className: String, url: String, name: String): String {
         System.err.println("[INFO] fetchVideoList called for source '$className' (url '$url', name '$name')")
-        return try {
+        try {
             val source = DesktopExtensionLoader.loadedAnimeSources[className]
-                ?: run {
-                    System.err.println("[WARN] AnimeSource not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedAnimeSources.keys}")
-                    return "[]"
-                }
+                ?: throw IllegalStateException("Anime source '$className' is not loaded")
             val episode = SEpisode.create().apply {
                 val bUrl = (source as? AnimeHttpSource)?.baseUrl
                 this.url = normalizeMediaUrl(url, bUrl)
@@ -608,7 +581,7 @@ object AniyomiSourceMethods {
                     }
                 }
             }
-            gson.toJson(videos.map { video ->
+            return gson.toJson(videos.map { video ->
                 mapOf(
                     "title" to (try { video.videoTitle } catch (e: Exception) { "" }),
                     "url" to (try { video.videoUrl } catch (e: Exception) { "" }),
@@ -640,18 +613,15 @@ object AniyomiSourceMethods {
             })
         } catch (e: Throwable) {
             System.err.println("[ERROR] fetchVideoList failed for source '$className' (url '$url'): ${e.javaClass.simpleName}: ${e.message}")
-            e.printStackTrace()
-            "[]"
+            e.printStackTrace(System.err)
+            throw e
         }
     }
 
     suspend fun fetchPageList(className: String, url: String, name: String, rawMemo: String? = null): String {
-        return try {
+        try {
             val source = DesktopExtensionLoader.loadedMangaSources[className]
-                ?: run {
-                    System.err.println("[WARN] MangaSource not found for ID: '$className'. Available: ${DesktopExtensionLoader.loadedMangaSources.keys}")
-                    return "[]"
-                }
+                ?: throw IllegalStateException("Manga source '$className' is not loaded")
             val chapter = SChapter.create().apply {
                 val bUrl = (source as? HttpSource)?.baseUrl
                 this.url = normalizeMediaUrl(url, bUrl)
@@ -755,11 +725,29 @@ object AniyomiSourceMethods {
                     mapOf("url" to imageUrl, "headers" to headersMap)
                 }
             })
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             System.err.println("[ERROR] fetchPageList failed for source '$className' (url '$url'): ${e.javaClass.simpleName}: ${e.message}")
-            e.printStackTrace()
-            "[]"
+            e.printStackTrace(System.err)
+            throw e
         }
+    }
+
+    suspend fun fetchImageBytes(sourceId: String, isAnime: Boolean, url: String): List<Int>? {
+        if (isAnime || url.isBlank()) return null
+        val source = DesktopExtensionLoader.loadedMangaSources[sourceId] as? HttpSource
+        val client = source?.client ?: Injekt.get<NetworkHelper>().client
+        val req = if (source != null) {
+            eu.kanade.tachiyomi.network.GET(url, source.headers)
+        } else {
+            eu.kanade.tachiyomi.network.GET(url)
+        }
+        val bytes = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("Image request failed with HTTP ${resp.code} for $url")
+            }
+            resp.body.bytes()
+        }
+        return bytes.map { it.toInt() and 0xFF }
     }
 
     fun getPreferences(sourceId: String, isAnime: Any?): String {
@@ -1026,7 +1014,10 @@ object AniyomiSourceMethods {
     @JvmStatic
     fun initialize() {
         if (initialized) return
-        
+        if (System.getProperty("http.agent").isNullOrBlank()) {
+            System.setProperty("http.agent", NetworkHelper.defaultUserAgentProvider())
+        }
+
         val context = Application()
         
         Injekt.addSingletonFactory<Application> { context }
@@ -1184,10 +1175,25 @@ object AniyomiSourceMethods {
             "eu.kanade.tachiyomi.source.online.HttpSource"
         )
 
+        var loadErrors = 0
+        var lastError: Throwable? = null
+
         folder.listFiles { file -> file.extension == "jar" }?.forEach { jar ->
             System.err.println("Processing JAR: ${jar.name}")
             try {
-                if (!JarFixer.isFixed(jar)) {
+                var extMeta: ExtensionMeta? = null
+                try {
+                    java.util.jar.JarFile(jar).use { jf ->
+                        val entry = jf.getJarEntry("META-INF/anymex-extension.json")
+                            ?: jf.getJarEntry("META-INF/miwayomi-extension.json")
+                        if (entry != null) {
+                            val text = jf.getInputStream(entry).bufferedReader().use { it.readText() }
+                            extMeta = gson.fromJson(text, ExtensionMeta::class.java)
+                        }
+                    }
+                } catch (_: Throwable) {}
+
+                if (extMeta == null && !JarFixer.isFixed(jar)) {
                     try {
                         JarFixer.fixStackmapFrames(jar)
                     } catch (e: Throwable) {
@@ -1201,18 +1207,6 @@ object AniyomiSourceMethods {
 
                 val classLoader = com.anymex.desktop.ChildFirstURLClassLoader(arrayOf(tempJar.toURI().toURL()), DesktopExtensionLoader::class.java.classLoader)
 
-                var extMeta: ExtensionMeta? = null
-                try {
-                    java.util.jar.JarFile(tempJar).use { jf ->
-                        val entry = jf.getJarEntry("META-INF/anymex-extension.json")
-                            ?: jf.getJarEntry("META-INF/miwayomi-extension.json")
-                        if (entry != null) {
-                            val text = jf.getInputStream(entry).bufferedReader().use { it.readText() }
-                            extMeta = gson.fromJson(text, ExtensionMeta::class.java)
-                        }
-                    }
-                } catch (_: Throwable) {}
-
                 if (extMeta != null) {
                     val meta = extMeta!!
                     val classesToLoad = meta.sourceClasses + listOfNotNull(meta.factoryClass)
@@ -1225,6 +1219,8 @@ object AniyomiSourceMethods {
                                 registerLoadedSource(instance, meta.versionName, meta.pkgName, fqcn, classLoader, jsonArray)
                             }
                         } catch (e: Throwable) {
+                            loadErrors++
+                            if (lastError == null) lastError = e
                             System.err.println("    [LOAD ERROR] $fqcn: ${e.message}")
                         }
                     }
@@ -1293,11 +1289,20 @@ object AniyomiSourceMethods {
                     zipFile.close()
                 }
             } catch (e: Throwable) {
+                loadErrors++
+                if (lastError == null) lastError = e
                 System.err.println("    [JAR ERROR] Failed to process ${jar.name}: ${e.javaClass.simpleName}: ${e.message}")
                 e.printStackTrace(System.err)
             }
         }
-        
+
+        if (jsonArray.size() == 0 && loadErrors > 0) {
+            throw IllegalStateException(
+                "Failed to load extensions ($loadErrors error(s)): " +
+                    "${lastError?.javaClass?.simpleName}: ${lastError?.message}"
+            )
+        }
+
         return gson.toJson(jsonArray)
     }
 

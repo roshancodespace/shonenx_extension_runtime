@@ -162,17 +162,7 @@ object BytecodeEditor {
 
         clearErroneousAbstractFlags(classNodes, jarLabel)
 
-        for ((owner, desc) in constructorsNeeded) {
-            val target = classNodes[owner]
-            if (target == null) {
-                Logger.log(
-                    "[$jarLabel] Constructor needed for missing class $owner$desc, skipping",
-                    LogLevel.ERROR,
-                )
-                continue
-            }
-            ensureConstructor(target, desc, target.superName ?: "java/lang/Object", jarLabel)
-        }
+        synthesizeMissingConstructors(classNodes, constructorsNeeded, jarLabel)
 
         // entry name -> rewritten bytes (absent = keep the original entry bytes)
         val rewritten = HashMap<String, ByteArray>()
@@ -1211,6 +1201,54 @@ object BytecodeEditor {
     // ---------------------------------------------------------------------
     // Pass D: constructor synthesis
     // ---------------------------------------------------------------------
+
+    private fun synthesizeMissingConstructors(
+        classNodes: Map<String, ClassNode>,
+        constructorsNeeded: MutableSet<Pair<String, String>>,
+        jarLabel: String,
+    ) {
+        // Also catch existing <init> calls (e.g. super()/this()) whose target in this JAR
+        // had its constructor stripped by R8 before dex2jar.
+        for (cn in classNodes.values) {
+            for (method in cn.methods) {
+                for (insn in method.instructions) {
+                    if (insn is MethodInsnNode &&
+                        insn.opcode == Opcodes.INVOKESPECIAL &&
+                        insn.name == "<init>" &&
+                        classNodes.containsKey(insn.owner)
+                    ) {
+                        val target = classNodes[insn.owner]!!
+                        if (target.methods.none { it.name == "<init>" && it.desc == insn.desc }) {
+                            constructorsNeeded += insn.owner to insn.desc
+                        }
+                    }
+                }
+            }
+        }
+
+        val queue = ArrayDeque<Pair<String, String>>(constructorsNeeded)
+        val visited = HashSet<Pair<String, String>>()
+        while (queue.isNotEmpty()) {
+            val key = queue.removeFirst()
+            if (!visited.add(key)) continue
+            val (owner, desc) = key
+            val target = classNodes[owner]
+            if (target == null) {
+                Logger.log(
+                    "[$jarLabel] Constructor needed for missing class $owner$desc, skipping",
+                    LogLevel.ERROR,
+                )
+                continue
+            }
+            val superName = target.superName ?: "java/lang/Object"
+            if (target.methods.none { it.name == "<init>" && it.desc == desc }) {
+                ensureConstructor(target, desc, superName, jarLabel)
+            }
+            if (classNodes.containsKey(superName)) {
+                queue.addLast(superName to desc)
+            }
+        }
+    }
 
     private fun ensureConstructor(cn: ClassNode, desc: String, superName: String, jarLabel: String) {
         if (cn.methods.any { it.name == "<init>" && it.desc == desc }) return

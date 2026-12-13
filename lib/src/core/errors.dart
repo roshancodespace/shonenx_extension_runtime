@@ -1,3 +1,5 @@
+import '../models/extension_source.dart';
+
 /// Base exception for all errors thrown by the extension framework.
 class ExtensionException implements Exception {
   final String message;
@@ -50,4 +52,18 @@ class ExtensionCancelledException extends ExtensionException {
 /// Thrown when installing, updating, or removing an extension fails.
 class ExtensionInstallException extends ExtensionException {
   const ExtensionInstallException(super.message, {super.cause, super.stackTrace});
+}
+
+/// Thrown when removing a repository would break installed extensions that depend on its bundle.
+class RepositoryInUseException extends ExtensionException {
+  final String engineId;
+  final String repositoryUrl;
+  final List<ExtensionSource> dependentExtensions;
+
+  const RepositoryInUseException({
+    required this.engineId,
+    required this.repositoryUrl,
+    required this.dependentExtensions,
+    required String message,
+  }) : super(message);
 }

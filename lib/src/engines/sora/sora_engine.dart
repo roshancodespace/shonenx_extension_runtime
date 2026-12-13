@@ -87,7 +87,7 @@ class SoraEngine extends ExtensionEngine {
   }
 
   @override
-  Future<void> removeRepository(String url) async {
+  Future<void> removeRepository(String url, {bool force = false}) async {
     final repos = await getRepositories();
     await _repoStore!.saveRepositories(
       repos.where((r) => r.url != url).toList(),

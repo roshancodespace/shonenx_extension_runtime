@@ -46,6 +46,7 @@ class _FakeRuntimeProvider extends RuntimeProvider {
   final _statusController = StreamController<RuntimeStatus>.broadcast();
   RuntimeStatus _status;
   bool disposed = false;
+  bool uninstalled = false;
 
   _FakeRuntimeProvider(this.id)
       : _status = RuntimeStatus(runtimeId: id, state: RuntimeState.uninitialized);
@@ -80,6 +81,12 @@ class _FakeRuntimeProvider extends RuntimeProvider {
 
   @override
   RuntimeTransport? get transport => _status.isReady ? _transport : null;
+
+  @override
+  Future<void> uninstall() async {
+    uninstalled = true;
+    await dispose();
+  }
 
   @override
   Future<void> dispose() async {
@@ -127,6 +134,34 @@ void main() {
       () => framework.fetchInstalled(),
       throwsA(isA<FrameworkLifecycleException>()),
     );
+  });
+
+  test('removeRuntime uninstalls dependent extensions and removes runtime', () async {
+    final fakeRuntime = _FakeRuntimeProvider('jvm');
+    final framework = await ExtensionFramework.initialize(
+      config: FrameworkConfig(
+        storageDirectory: tempDir,
+        registerDefaultRuntimes: false,
+        runtimes: [fakeRuntime],
+        engines: [AniyomiEngine()],
+      ),
+    );
+
+    final extDir = Directory(p.join(tempDir.path, 'extensions', 'aniyomi'));
+    await extDir.create(recursive: true);
+    final apk = File(p.join(extDir.path, 'example.apk'));
+    await apk.writeAsString('stub');
+
+    final report = await framework.removeRuntime('jvm');
+
+    expect(report.dependentEngineIds, contains('aniyomi'));
+    expect(report.extensionsRemoved, 1);
+    expect(report.runtimeRemoved, isTrue);
+    expect(report.warnings, isEmpty);
+    expect(await apk.exists(), isFalse);
+    expect(fakeRuntime.uninstalled, isTrue);
+
+    await framework.dispose();
   });
 
   test('JsonFileStorage persists and reloads key-value pairs', () async {
