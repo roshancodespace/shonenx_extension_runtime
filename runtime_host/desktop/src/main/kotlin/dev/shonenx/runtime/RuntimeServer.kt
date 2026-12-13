@@ -378,7 +378,7 @@ internal fun handleJsonRequest(requestJson: String): String {
     }
 }
 
-fun main() = runBlocking {
+fun main() = runBlocking<Unit> {
     val reader = System.`in`.bufferedReader(Charsets.UTF_8)
     val cleanOut = PrintStream(System.out, true, "UTF-8")
     System.setOut(PrintStream(System.err, true, "UTF-8"))
