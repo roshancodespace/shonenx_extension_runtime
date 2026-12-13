@@ -435,8 +435,8 @@ object AniyomiSourceMethods {
                 var chapters: List<SChapter>? = null
                 try {
                     val update = source.getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = true)
-                    details = update.manga
-                    chapters = update.chapters
+                    details = update.resolveManga()
+                    chapters = update.resolveChapters()
                 } catch (e: Throwable) {
                     if (e !is UnsupportedOperationException && e !is IllegalStateException && e !is AbstractMethodError && e !is NoSuchMethodError) {
                         throw e
@@ -451,7 +451,7 @@ object AniyomiSourceMethods {
                     } catch (e: Throwable) {
                         if (e is UnsupportedOperationException || e is IllegalStateException || e is AbstractMethodError || e is NoSuchMethodError) {
                             val update = source.getMangaUpdate(manga, emptyList(), fetchDetails = false, fetchChapters = true)
-                            update.chapters
+                            update.resolveChapters()
                         } else {
                             throw e
                         }
