@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -68,6 +69,8 @@ class ExtensionFramework {
 
   bool _disposed = false;
   final Set<String> _initializedEngines = {};
+  static const String _disabledSourcesKey = 'framework.disabled_sources';
+  Set<String>? _disabledSourceKeys;
 
   ExtensionFramework._({
     required this.rootDirectory,
@@ -264,34 +267,158 @@ class ExtensionFramework {
   }
 
   /// Fetches installed extensions from [engineId] or all supported engines.
+  ///
+  /// Every returned [ExtensionSource] has [ExtensionSource.isEnabled] populated
+  /// from framework storage. Pass [includeDisabled] as `false` to exclude
+  /// user-disabled sources/language variants.
   Future<List<ExtensionSource>> fetchInstalled({
     String? engineId,
     MediaType? mediaType,
+    bool includeDisabled = true,
   }) async {
     _ensureActive();
+    final disabledKeys = await _loadDisabledKeys();
+    final List<ExtensionSource> raw;
     if (engineId != null) {
       final engine = engines.require(engineId);
       if (!engine.isSupportedOnCurrentPlatform) {
         throw UnsupportedPlatformException('Engine "${engine.id}"');
       }
-      return engine.fetchInstalled(mediaType: mediaType);
-    }
-    final results = <ExtensionSource>[];
-    for (final engine in engines.supported) {
-      if (mediaType != null && !engine.supportedMediaTypes.contains(mediaType)) {
-        continue;
+      raw = await engine.fetchInstalled(mediaType: mediaType);
+    } else {
+      final results = <ExtensionSource>[];
+      for (final engine in engines.supported) {
+        if (mediaType != null && !engine.supportedMediaTypes.contains(mediaType)) {
+          continue;
+        }
+        try {
+          results.addAll(await engine.fetchInstalled(mediaType: mediaType));
+        } catch (e, st) {
+          logger.warning(
+            'Framework',
+            'fetchInstalled failed for "${engine.id}": $e',
+            error: st,
+          );
+        }
       }
-      try {
-        results.addAll(await engine.fetchInstalled(mediaType: mediaType));
-      } catch (e, st) {
-        logger.warning(
-          'Framework',
-          'fetchInstalled failed for "${engine.id}": $e',
-          error: st,
-        );
+      raw = results;
+    }
+
+    final mapped = raw.map((source) {
+      final isDisabled =
+          disabledKeys.contains(source.uniqueKey) || disabledKeys.contains(source.id);
+      return source.isEnabled == !isDisabled
+          ? source
+          : source.copyWith(isEnabled: !isDisabled);
+    });
+
+    if (includeDisabled) {
+      return mapped.toList();
+    }
+    return mapped.where((s) => s.isEnabled).toList();
+  }
+
+  /// Fetches installed extensions grouped by package ([ExtensionPackage]),
+  /// keeping multi-language / multi-source extensions together under one entry.
+  Future<List<ExtensionPackage>> fetchInstalledPackages({
+    String? engineId,
+    MediaType? mediaType,
+    bool includeDisabled = true,
+  }) async {
+    final sources = await fetchInstalled(
+      engineId: engineId,
+      mediaType: mediaType,
+      includeDisabled: includeDisabled,
+    );
+    return ExtensionSource.groupByPackage(sources);
+  }
+
+  Future<Set<String>> _loadDisabledKeys() async {
+    if (_disabledSourceKeys != null) return _disabledSourceKeys!;
+    final raw = await storage.getString(_disabledSourcesKey);
+    if (raw == null || raw.trim().isEmpty) {
+      _disabledSourceKeys = {};
+      return _disabledSourceKeys!;
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        _disabledSourceKeys = decoded.map((e) => e.toString()).toSet();
+      } else {
+        _disabledSourceKeys = {};
+      }
+    } catch (_) {
+      _disabledSourceKeys = {};
+    }
+    return _disabledSourceKeys!;
+  }
+
+  Future<void> _saveDisabledKeys(Set<String> keys) async {
+    _disabledSourceKeys = keys;
+    if (keys.isEmpty) {
+      await storage.remove(_disabledSourcesKey);
+    } else {
+      await storage.setString(_disabledSourcesKey, jsonEncode(keys.toList()));
+    }
+  }
+
+  /// Returns the set of disabled source keys persisted in [storage].
+  Future<Set<String>> getDisabledSourceKeys() async {
+    _ensureActive();
+    return Set.unmodifiable(await _loadDisabledKeys());
+  }
+
+  /// Returns whether [source] is currently enabled.
+  Future<bool> isSourceEnabled(ExtensionSource source) async {
+    _ensureActive();
+    final disabled = await _loadDisabledKeys();
+    return !disabled.contains(source.uniqueKey) && !disabled.contains(source.id);
+  }
+
+  /// Enables or disables a single [source] variant (for example, one language
+  /// inside a multi-language extension) and persists the state in [storage].
+  Future<void> setSourceEnabled(ExtensionSource source, bool enabled) async {
+    _ensureActive();
+    final next = Set<String>.from(await _loadDisabledKeys());
+    if (enabled) {
+      next.remove(source.uniqueKey);
+      next.remove(source.id);
+    } else {
+      next.add(source.uniqueKey);
+    }
+    await _saveDisabledKeys(next);
+  }
+
+  /// Enables or disables a source by its [ExtensionSource.uniqueKey] or `id`.
+  Future<void> setSourceEnabledByKey(String keyOrId, bool enabled) async {
+    _ensureActive();
+    final next = Set<String>.from(await _loadDisabledKeys());
+    if (enabled) {
+      next.remove(keyOrId);
+      final suffix = ':$keyOrId';
+      next.removeWhere((k) => k.endsWith(suffix));
+    } else {
+      next.add(keyOrId);
+    }
+    await _saveDisabledKeys(next);
+  }
+
+  /// Enables or disables all [sources] belonging to a package at once.
+  Future<void> setPackageEnabled(
+    Iterable<ExtensionSource> sources,
+    bool enabled,
+  ) async {
+    _ensureActive();
+    final next = Set<String>.from(await _loadDisabledKeys());
+    for (final s in sources) {
+      if (enabled) {
+        next.remove(s.uniqueKey);
+        next.remove(s.id);
+      } else {
+        next.add(s.uniqueKey);
       }
     }
-    return results;
+    await _saveDisabledKeys(next);
   }
 
   /// Installs [source] using its owning engine.
@@ -315,6 +442,10 @@ class ExtensionFramework {
       throw UnsupportedPlatformException('Engine "${engine.id}"');
     }
     await engine.uninstall(source);
+    final next = Set<String>.from(await _loadDisabledKeys());
+    if (next.remove(source.uniqueKey) || next.remove(source.id)) {
+      await _saveDisabledKeys(next);
+    }
   }
 
   /// Returns engines that declare [runtimeId] as their [ExtensionEngine.requiredRuntimeId].

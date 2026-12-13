@@ -1,15 +1,27 @@
 # API Reference
 
-## Core
+## Core (`ExtensionFramework`)
 - `ExtensionFramework.initialize({FrameworkConfig config})`
 - `framework.registerEngine(ExtensionEngine engine)`
 - `framework.getRepositories({String? engineId})`
 - `framework.fetchAvailable({String? engineId, MediaType? mediaType, bool forceRefresh = false})`
-- `framework.fetchInstalled({String? engineId, MediaType? mediaType})`
+- `framework.fetchInstalled({String? engineId, MediaType? mediaType, bool includeDisabled = true})`
+- `framework.fetchInstalledPackages({String? engineId, MediaType? mediaType, bool includeDisabled = true})`
+- `framework.getDisabledSourceKeys()`
+- `framework.isSourceEnabled(ExtensionSource source)`
+- `framework.setSourceEnabled(ExtensionSource source, bool enabled)`
+- `framework.setSourceEnabledByKey(String keyOrId, bool enabled)`
+- `framework.setPackageEnabled(Iterable<ExtensionSource> sources, bool enabled)`
 - `framework.install(ExtensionSource source, {void Function(double progress)? onProgress})`
 - `framework.uninstall(ExtensionSource source)`
+- `framework.removeRuntime(String runtimeId, {bool removeDependentExtensions = true})`
 - `framework.openSession(ExtensionSource source)`
 - `framework.dispose()`
+
+## Models (`ExtensionSource` / `ExtensionPackage`)
+- `ExtensionSource.groupByPackage(List<ExtensionSource> sources)` — groups sources by `packageKey` and orders variants (`all`/`multi`, `en`, then alphabetical)
+- `source.packageName`, `source.packageKey`, `source.displayLang`, `source.isEnabled`
+- `ExtensionPackage`: `sources`, `enabledSources`, `enabledCount`, `isMultiSource`
 
 ## Sessions (`ExtensionSession`)
 - `getPopular(int page, {CancellationToken? cancellationToken})`

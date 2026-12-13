@@ -30,8 +30,34 @@ final available = await framework.fetchAvailable(
   forceRefresh: true, // bypasses in-memory repo cache
 );
 
-// Fetch installed extensions (includes `hasUpdate` when a newer version is in a repo)
+// Fetch all installed source variants (each carries `isEnabled` and `packageKey`)
 final installed = await framework.fetchInstalled();
+
+// Or fetch only enabled variants for pickers / discovery / search
+final activeOnly = await framework.fetchInstalled(includeDisabled: false);
+```
+
+## Multi-Language / Multi-Source Packages & Toggling
+
+Many Mihon, Aniyomi, Kotatsu, and CloudStream extensions expose multiple source variants (such as per-language sources including `'all'`) from a single installed package:
+
+```dart
+// Group installed sources by package (`ExtensionSource.packageKey`)
+final packages = await framework.fetchInstalledPackages();
+
+for (final pkg in packages) {
+  print('${pkg.name}: ${pkg.enabledCount}/${pkg.sources.length} enabled');
+  for (final variant in pkg.sources) {
+    print('  - ${variant.displayLang} (enabled=${variant.isEnabled})');
+  }
+}
+
+// Disable or re-enable a single language/source variant (persisted in framework.storage)
+final enVariant = packages.first.sources.firstWhere((s) => s.lang == 'en');
+await framework.setSourceEnabled(enVariant, false);
+
+// Toggle all variants of a package together
+await framework.setPackageEnabled(packages.first.sources, true);
 ```
 
 ## Installing, Updating & Uninstalling

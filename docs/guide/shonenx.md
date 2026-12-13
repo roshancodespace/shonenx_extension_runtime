@@ -10,6 +10,11 @@ final service = await ShonenXExtensionService.create(
   },
 );
 
+// Installed multi-language / multi-source packages and enable/disable toggles
+// are persisted by ExtensionFramework and exposed to ShonenX UI layers.
+final packages = await service.framework.fetchInstalledPackages();
+await service.setSourceEnabled(packages.first.sources.first.id, false);
+
 final results = await service.searchSource(installedSource, 'Frieren');
 ```
 
