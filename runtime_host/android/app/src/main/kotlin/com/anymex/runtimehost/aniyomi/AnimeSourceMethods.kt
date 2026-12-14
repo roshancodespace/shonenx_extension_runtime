@@ -52,10 +52,14 @@ class AnimeSourceMethods(sourceID: String, langIndex: Int = 0) : AniyomiSourceMe
     }
 
     override suspend fun getSearchResults(query: String, page: Int): AnimesPage {
-        val filterList = source.getFilterList()
         @Suppress("UNCHECKED_CAST")
         val filtersData = parameters?.get("filters") as? List<Map<String, Any?>>
-        if (filtersData != null) {
+        val filterList = if (filtersData.isNullOrEmpty() && query.isNotBlank()) {
+            AnimeFilterList()
+        } else {
+            source.getFilterList()
+        }
+        if (!filtersData.isNullOrEmpty()) {
             applyAnimeFilters(filterList, filtersData)
         }
         val result = source.getSearchAnime(
