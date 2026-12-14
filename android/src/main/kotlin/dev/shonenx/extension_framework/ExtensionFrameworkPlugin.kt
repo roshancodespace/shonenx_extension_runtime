@@ -2,6 +2,8 @@ package dev.shonenx.extension_framework
 
 import android.app.Activity
 import android.content.Context
+import android.os.Build
+import android.os.Process
 import dalvik.system.DexClassLoader
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -17,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.lang.reflect.Method
+import java.util.zip.ZipFile
 
 /**
  * Engine-agnostic Android host plugin that loads a verified runtime host APK/DEX
@@ -30,7 +33,7 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
 
     private var appContext: Context? = null
     private var activity: Activity? = null
-    private var runtimeBridge: Any? = null
+    @Volatile private var runtimeBridge: Any? = null
     private var bridgeClass: Class<*>? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -138,6 +141,7 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
         }
     }
 
+    @Synchronized
     private fun loadHost(apkPath: String, settings: Map<String, Any?>): Boolean {
         val ctx = appContext ?: return false
         // Reuse the loaded host so re-initialization can't create a second
@@ -149,13 +153,14 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
         apkFile.setReadOnly()
 
         val optDir = File(ctx.codeCacheDir, "ext_fw_dex").apply { mkdirs() }
+        val librarySearchPath = extractHostNativeLibraries(apkFile, optDir)
         // Isolate runtime host from base.apk's R8-minified/versioned classes by delegating
         // only to the boot/framework classloader (android.*, java.*, etc.).
         val parentClassLoader = ctx.classLoader.parent ?: Context::class.java.classLoader
         val loader = DexClassLoader(
             apkFile.absolutePath,
             optDir.absolutePath,
-            null,
+            librarySearchPath,
             parentClassLoader,
         )
         val clazz = loader.loadClass("com.anymex.runtimehost.RuntimeBridge")
@@ -166,6 +171,43 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
         bridgeClass = clazz
         runtimeBridge = instance
         return true
+    }
+
+    private fun extractHostNativeLibraries(apkFile: File, optDir: File): String? {
+        val processAbis = if (Process.is64Bit()) {
+            Build.SUPPORTED_64_BIT_ABIS
+        } else {
+            Build.SUPPORTED_32_BIT_ABIS
+        }
+        return ZipFile(apkFile).use { zip ->
+            val librariesByAbi = zip.entries().asSequence()
+                .filter { !it.isDirectory }
+                .map { it to it.name.split('/') }
+                .filter { (_, path) ->
+                    path.size == 3 && path[0] == "lib" &&
+                        path[2].startsWith("lib") && path[2].endsWith(".so")
+                }
+                .groupBy({ (_, path) -> path[1] }, { (entry, _) -> entry })
+
+            if (librariesByAbi.isEmpty()) return@use null
+            val abi = processAbis.firstOrNull(librariesByAbi::containsKey)
+                ?: error("Runtime host has no native libraries for ${processAbis.joinToString()}")
+            val libDir = File(optDir, "native/$abi").apply { mkdirs() }
+            for (entry in librariesByAbi.getValue(abi)) {
+                val library = File(libDir, entry.name.substringAfterLast('/'))
+                val temp = File.createTempFile("host-", ".so", libDir)
+                try {
+                    zip.getInputStream(entry).use { input ->
+                        temp.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    check(temp.setReadOnly()) { "Could not make ${temp.name} read-only" }
+                    check(temp.renameTo(library)) { "Could not install ${library.name}" }
+                } finally {
+                    temp.delete()
+                }
+            }
+            libDir.absolutePath
+        }
     }
 
     private fun invokeBridgeMethod(methodName: String, args: Map<String, Any?>): Any? {
