@@ -64,7 +64,7 @@ object RuntimeBridge {
     private val csMetadataRegistry = mutableMapOf<String, ProviderMetadata>() 
     private val aniyomiPathRegistry = mutableMapOf<String, String>() 
     private val aniyomiIsAnimeRegistry = mutableMapOf<String, Boolean>() 
-    private val activeRequests = mutableMapOf<String, Job>() 
+    private val activeRequests = java.util.concurrent.ConcurrentHashMap<String, Job>() 
 
     private var lastKnownActivity: WeakReference<Any>? = null 
 
