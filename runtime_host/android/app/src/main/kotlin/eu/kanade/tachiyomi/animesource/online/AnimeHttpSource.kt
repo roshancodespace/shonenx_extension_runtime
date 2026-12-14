@@ -81,12 +81,17 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
         return Observable.defer {
             try {
                 client.newCall(searchAnimeRequest(page, query, filters)).asObservableSuccess()
-            } catch (e: NoClassDefFoundError) {
-                throw RuntimeException(e)
+            } catch (e: LinkageError) {
+                throw IllegalStateException("Incompatible anime extension search request", e)
             }
         }
             .map { response ->
-                searchAnimeParse(response)
+                try {
+                    searchAnimeParse(response)
+                } catch (e: LinkageError) {
+                    response.close()
+                    throw IllegalStateException("Incompatible anime extension search parser", e)
+                }
             }
     }
 
