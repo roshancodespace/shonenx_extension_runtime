@@ -150,14 +150,17 @@ abstract class HttpSource : CatalogueSource {
         return Observable.defer {
             try {
                 client.newCall(searchMangaRequest(page, query, filters)).asObservableSuccess()
-            } catch (e: NoClassDefFoundError) {
-                // RxJava doesn't handle Errors, which tends to happen during global searches
-                // if an old extension using non-existent classes is still around
-                throw RuntimeException(e)
+            } catch (e: LinkageError) {
+                throw IllegalStateException("Incompatible manga extension search request", e)
             }
         }
             .map { response ->
-                searchMangaParse(response)
+                try {
+                    searchMangaParse(response)
+                } catch (e: LinkageError) {
+                    response.close()
+                    throw IllegalStateException("Incompatible manga extension search parser", e)
+                }
             }
     }
 
