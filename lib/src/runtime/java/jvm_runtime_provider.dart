@@ -283,6 +283,7 @@ class JvmRuntimeProvider extends RuntimeProvider {
         );
       }
 
+      await _sidecar?.dispose();
       final sidecar = JvmSidecarTransport(
         javaExecutable: javaExe,
         bridgeJarPath: bridgePath,

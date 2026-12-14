@@ -17,6 +17,7 @@ import '../../services/download_service.dart';
 import '../../services/repository_store.dart';
 import '../../services/tachiyomi_model_mapper.dart';
 import '../../services/version_comparator.dart';
+import '../shared/jvm_session_helper.dart';
 
 /// Extension engine for **CloudStream** video plugins (`.cs3` on Android, `.jar` on Desktop).
 class CloudStreamEngine extends ExtensionEngine {
@@ -25,6 +26,10 @@ class CloudStreamEngine extends ExtensionEngine {
   EngineContext? _context;
   RepositoryStore? _repoStore;
   Directory? _extDir;
+  final JvmEngineLoadGuard _loadGuard = JvmEngineLoadGuard(
+    engineSubdir: engineId,
+    loadMethod: 'csGetInstalledPlugins',
+  );
 
   @override
   String get id => engineId;
@@ -219,6 +224,7 @@ class CloudStreamEngine extends ExtensionEngine {
     final raw = await transport.invoke('csGetInstalledPlugins', {
       'folderPath': _extDir!.path,
     });
+    _loadGuard.markLoaded(transport);
     await cleanupConvertedDesktopPackages(_extDir, sourceExtension: 'cs3');
 
     final available = await _repoStore!.loadCachedCatalog();
@@ -489,7 +495,7 @@ class CloudStreamEngine extends ExtensionEngine {
 
   @override
   ExtensionSession openSession(ExtensionSource source) =>
-      CloudStreamSession(source: source, context: _ctx);
+      CloudStreamSession(source: source, context: _ctx, loadGuard: _loadGuard);
 
   @override
   Future<void> dispose() async {}
@@ -500,21 +506,42 @@ class CloudStreamSession extends ExtensionSession {
   @override
   final ExtensionSource source;
   final EngineContext _context;
+  final JvmEngineLoadGuard _loadGuard;
 
   CloudStreamSession({
     required this.source,
     required EngineContext context,
-  }) : _context = context;
+    JvmEngineLoadGuard? loadGuard,
+  })  : _context = context,
+        _loadGuard = loadGuard ??
+            JvmEngineLoadGuard(
+              engineSubdir: CloudStreamEngine.engineId,
+              loadMethod: 'csGetInstalledPlugins',
+            );
 
   Future<RuntimeTransport> get _transport => _context.runtimes.acquireTransport('jvm');
+
+  Future<dynamic> _invoke(
+    String method,
+    Map<String, dynamic> arguments, {
+    CancellationToken? cancellationToken,
+  }) async {
+    final transport = await _transport;
+    return _loadGuard.invokeWithReload(
+      transport,
+      _context.extensionsDirectory.path,
+      method,
+      arguments,
+      cancellationToken: cancellationToken,
+    );
+  }
 
   @override
   Future<MediaPage> getPopular(
     int page, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'csGetPopular',
       {'apiName': source.id, 'page': page},
       cancellationToken: cancellationToken,
@@ -527,8 +554,7 @@ class CloudStreamSession extends ExtensionSession {
     int page, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'csGetLatestUpdates',
       {'apiName': source.id, 'page': page},
       cancellationToken: cancellationToken,
@@ -543,8 +569,7 @@ class CloudStreamSession extends ExtensionSession {
     List<dynamic> filters = const [],
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'csSearch',
       {'apiName': source.id, 'query': query, 'page': page},
       cancellationToken: cancellationToken,
@@ -557,8 +582,7 @@ class CloudStreamSession extends ExtensionSession {
     MediaItem item, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'csGetDetail',
       {'apiName': source.id, 'url': item.url},
       cancellationToken: cancellationToken,
@@ -571,8 +595,7 @@ class CloudStreamSession extends ExtensionSession {
     MediaEpisode episode, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'csGetVideoList',
       {'apiName': source.id, 'url': episode.url},
       cancellationToken: cancellationToken,
@@ -589,6 +612,10 @@ class CloudStreamSession extends ExtensionSession {
     () async {
       try {
         final transport = await _transport;
+        await _loadGuard.ensureLoaded(
+          transport,
+          _context.extensionsDirectory.path,
+        );
         final stream = transport.invokeStream(
           'csGetVideoListStream',
           {'apiName': source.id, 'url': episode.url},

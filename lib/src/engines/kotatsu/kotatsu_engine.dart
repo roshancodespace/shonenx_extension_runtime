@@ -15,6 +15,7 @@ import '../../runtime/contracts/runtime_provider.dart';
 import '../../services/download_service.dart';
 import '../../services/repository_store.dart';
 import '../../services/tachiyomi_model_mapper.dart';
+import '../shared/jvm_session_helper.dart';
 
 /// Extension engine for **Kotatsu** manga parser bundles (`plugin.jar`).
 class KotatsuEngine extends ExtensionEngine {
@@ -23,6 +24,10 @@ class KotatsuEngine extends ExtensionEngine {
   EngineContext? _context;
   RepositoryStore? _repoStore;
   Directory? _extDir;
+  final JvmEngineLoadGuard _loadGuard = JvmEngineLoadGuard(
+    engineSubdir: engineId,
+    loadMethod: 'kotatsuLoadExtensions',
+  );
 
   @override
   String get id => engineId;
@@ -360,6 +365,7 @@ class KotatsuEngine extends ExtensionEngine {
     await transport.invoke('kotatsuLoadExtensions', {
       'folderPath': _extDir!.path,
     });
+    _loadGuard.markLoaded(transport);
     return savedInstalled.map((s) => s.copyWith(isInstalled: true)).toList();
   }
 
@@ -448,7 +454,7 @@ class KotatsuEngine extends ExtensionEngine {
 
   @override
   ExtensionSession openSession(ExtensionSource source) =>
-      KotatsuSession(source: source, context: _ctx);
+      KotatsuSession(source: source, context: _ctx, loadGuard: _loadGuard);
 
   @override
   Future<void> dispose() async {}
@@ -459,21 +465,42 @@ class KotatsuSession extends ExtensionSession {
   @override
   final ExtensionSource source;
   final EngineContext _context;
+  final JvmEngineLoadGuard _loadGuard;
 
   KotatsuSession({
     required this.source,
     required EngineContext context,
-  }) : _context = context;
+    JvmEngineLoadGuard? loadGuard,
+  })  : _context = context,
+        _loadGuard = loadGuard ??
+            JvmEngineLoadGuard(
+              engineSubdir: KotatsuEngine.engineId,
+              loadMethod: 'kotatsuLoadExtensions',
+            );
 
   Future<RuntimeTransport> get _transport => _context.runtimes.acquireTransport('jvm');
+
+  Future<dynamic> _invoke(
+    String method,
+    Map<String, dynamic> arguments, {
+    CancellationToken? cancellationToken,
+  }) async {
+    final transport = await _transport;
+    return _loadGuard.invokeWithReload(
+      transport,
+      _context.extensionsDirectory.path,
+      method,
+      arguments,
+      cancellationToken: cancellationToken,
+    );
+  }
 
   @override
   Future<MediaPage> getPopular(
     int page, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'kotatsuGetPopular',
       {'sourceId': source.id, 'page': page},
       cancellationToken: cancellationToken,
@@ -486,8 +513,7 @@ class KotatsuSession extends ExtensionSession {
     int page, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'kotatsuGetLatestUpdates',
       {'sourceId': source.id, 'page': page},
       cancellationToken: cancellationToken,
@@ -502,8 +528,7 @@ class KotatsuSession extends ExtensionSession {
     List<dynamic> filters = const [],
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'kotatsuSearch',
       {'sourceId': source.id, 'query': query, 'page': page},
       cancellationToken: cancellationToken,
@@ -516,8 +541,7 @@ class KotatsuSession extends ExtensionSession {
     MediaItem item, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'kotatsuGetDetail',
       {
         'sourceId': source.id,
@@ -539,8 +563,7 @@ class KotatsuSession extends ExtensionSession {
     MediaEpisode episode, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'kotatsuGetPageList',
       {'sourceId': source.id, 'url': episode.url, 'name': episode.name},
       cancellationToken: cancellationToken,
@@ -551,8 +574,7 @@ class KotatsuSession extends ExtensionSession {
   @override
   Future<Uint8List?> getImageBytes(String url) async {
     if (url.isEmpty) return null;
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'kotatsuGetImageBytes',
       {'sourceId': source.id, 'url': url},
     );

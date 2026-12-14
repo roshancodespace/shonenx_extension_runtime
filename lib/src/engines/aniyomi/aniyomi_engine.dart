@@ -18,6 +18,7 @@ import '../../services/repository_store.dart';
 import '../../services/tachiyomi_model_mapper.dart';
 import '../../services/tachiyomi_repo_parser.dart';
 import '../../services/version_comparator.dart';
+import '../shared/jvm_session_helper.dart';
 
 /// Extension engine for **Aniyomi**, **Mihon**, and **Tachiyomi** anime and manga `.apk` extensions.
 class AniyomiEngine extends ExtensionEngine {
@@ -26,6 +27,11 @@ class AniyomiEngine extends ExtensionEngine {
   EngineContext? _context;
   RepositoryStore? _repoStore;
   Directory? _extDir;
+  final JvmEngineLoadGuard _loadGuard = JvmEngineLoadGuard(
+    engineSubdir: engineId,
+    loadMethod: 'loadExtensions',
+    buildLoadArgs: (folderPath) => {'folderPath': folderPath, 'engine': engineId},
+  );
 
   @override
   String get id => engineId;
@@ -209,6 +215,7 @@ class AniyomiEngine extends ExtensionEngine {
       'folderPath': _extDir!.path,
       'engine': id,
     });
+    _loadGuard.markLoaded(transport);
     await cleanupConvertedDesktopPackages(_extDir, sourceExtension: 'apk');
 
     final available = await _repoStore!.loadCachedCatalog();
@@ -285,6 +292,7 @@ class AniyomiEngine extends ExtensionEngine {
         }
       },
     );
+    _loadGuard.invalidate(_ctx.runtimes.find('jvm')?.transport);
   }
 
   @override
@@ -349,7 +357,7 @@ class AniyomiEngine extends ExtensionEngine {
 
   @override
   ExtensionSession openSession(ExtensionSource source) =>
-      AniyomiSession(source: source, context: _ctx);
+      AniyomiSession(source: source, context: _ctx, loadGuard: _loadGuard);
 
   @override
   Future<void> dispose() async {}
@@ -368,23 +376,48 @@ class AniyomiSession extends ExtensionSession {
   @override
   final ExtensionSource source;
   final EngineContext _context;
+  final JvmEngineLoadGuard _loadGuard;
 
   AniyomiSession({
     required this.source,
     required EngineContext context,
-  }) : _context = context;
+    JvmEngineLoadGuard? loadGuard,
+  })  : _context = context,
+        _loadGuard = loadGuard ??
+            JvmEngineLoadGuard(
+              engineSubdir: AniyomiEngine.engineId,
+              loadMethod: 'loadExtensions',
+              buildLoadArgs: (folderPath) => {
+                'folderPath': folderPath,
+                'engine': AniyomiEngine.engineId,
+              },
+            );
 
   bool get isAnime => source.mediaType == MediaType.anime;
 
   Future<RuntimeTransport> get _transport => _context.runtimes.acquireTransport('jvm');
+
+  Future<dynamic> _invoke(
+    String method,
+    Map<String, dynamic> arguments, {
+    CancellationToken? cancellationToken,
+  }) async {
+    final transport = await _transport;
+    return _loadGuard.invokeWithReload(
+      transport,
+      _context.extensionsDirectory.path,
+      method,
+      arguments,
+      cancellationToken: cancellationToken,
+    );
+  }
 
   @override
   Future<MediaPage> getPopular(
     int page, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'getPopular',
       {'sourceId': source.id, 'isAnime': isAnime, 'page': page},
       cancellationToken: cancellationToken,
@@ -397,8 +430,7 @@ class AniyomiSession extends ExtensionSession {
     int page, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'getLatestUpdates',
       {'sourceId': source.id, 'isAnime': isAnime, 'page': page},
       cancellationToken: cancellationToken,
@@ -413,8 +445,7 @@ class AniyomiSession extends ExtensionSession {
     List<dynamic> filters = const [],
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'search',
       {
         'sourceId': source.id,
@@ -433,8 +464,7 @@ class AniyomiSession extends ExtensionSession {
     MediaItem item, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'getDetail',
       {
         'sourceId': source.id,
@@ -460,8 +490,7 @@ class AniyomiSession extends ExtensionSession {
     CancellationToken? cancellationToken,
   }) async {
     if (isAnime) return const [];
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'getPageList',
       {
         'sourceId': source.id,
@@ -485,8 +514,7 @@ class AniyomiSession extends ExtensionSession {
     CancellationToken? cancellationToken,
   }) async {
     if (!isAnime) return const [];
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'getVideoList',
       {
         'sourceId': source.id,
@@ -515,6 +543,10 @@ class AniyomiSession extends ExtensionSession {
     () async {
       try {
         final transport = await _transport;
+        await _loadGuard.ensureLoaded(
+          transport,
+          _context.extensionsDirectory.path,
+        );
         final stream = transport.invokeStream(
           'aniyomiGetVideoListStream',
           {
@@ -550,8 +582,7 @@ class AniyomiSession extends ExtensionSession {
 
   @override
   Future<List<dynamic>> getFilterList() async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'getFilterList',
       {'sourceId': source.id, 'isAnime': isAnime},
     );
@@ -560,8 +591,7 @@ class AniyomiSession extends ExtensionSession {
 
   @override
   Future<List<SourcePreference>> getPreferences() async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'getPreference',
       {'sourceId': source.id, 'isAnime': isAnime},
     );
@@ -570,8 +600,7 @@ class AniyomiSession extends ExtensionSession {
 
   @override
   Future<bool> setPreference(SourcePreference preference, dynamic value) async {
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'setPreference',
       {
         'sourceId': source.id,
@@ -586,8 +615,7 @@ class AniyomiSession extends ExtensionSession {
   @override
   Future<Uint8List?> getImageBytes(String url) async {
     if (isAnime || url.isEmpty) return null;
-    final transport = await _transport;
-    final res = await transport.invoke(
+    final res = await _invoke(
       'getImageBytes',
       {'sourceId': source.id, 'isAnime': false, 'url': url},
     );
