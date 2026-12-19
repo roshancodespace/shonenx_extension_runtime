@@ -236,6 +236,14 @@ void main() {
       ),
     );
 
+    final groups = await fw1.fetchInstalledSourceGroups();
+    expect(groups, hasLength(2));
+    expect(groups.every((group) => group.sources.length == 1), isTrue);
+    await fw1.setSourceGroupEnabled(groups.first, false);
+    expect(await fw1.fetchInstalledSourceGroups(includeDisabled: false),
+        hasLength(1));
+    await fw1.setSourceGroupEnabled(groups.first, true);
+
     final packages = await fw1.fetchInstalledPackages();
     expect(packages, hasLength(1));
     expect(packages.first.isMultiSource, isTrue);
