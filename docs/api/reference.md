@@ -6,11 +6,14 @@
 - `framework.getRepositories({String? engineId})`
 - `framework.fetchAvailable({String? engineId, MediaType? mediaType, bool forceRefresh = false})`
 - `framework.fetchInstalled({String? engineId, MediaType? mediaType, bool includeDisabled = true})`
+- `framework.fetchAvailableSourceGroups({String? engineId, MediaType? mediaType, bool forceRefresh = false})`
+- `framework.fetchInstalledSourceGroups({String? engineId, MediaType? mediaType, bool includeDisabled = true})`
 - `framework.fetchInstalledPackages({String? engineId, MediaType? mediaType, bool includeDisabled = true})`
 - `framework.getDisabledSourceKeys()`
 - `framework.isSourceEnabled(ExtensionSource source)`
 - `framework.setSourceEnabled(ExtensionSource source, bool enabled)`
 - `framework.setSourceEnabledByKey(String keyOrId, bool enabled)`
+- `framework.setSourceGroupEnabled(ExtensionSourceGroup group, bool enabled)`
 - `framework.setPackageEnabled(Iterable<ExtensionSource> sources, bool enabled)`
 - `framework.install(ExtensionSource source, {void Function(double progress)? onProgress})`
 - `framework.uninstall(ExtensionSource source)`
@@ -18,9 +21,12 @@
 - `framework.openSession(ExtensionSource source)`
 - `framework.dispose()`
 
-## Models (`ExtensionSource` / `ExtensionPackage`)
+## Source and package models
 - `ExtensionSource.groupByPackage(List<ExtensionSource> sources)` — groups sources by `packageKey` and orders variants (`all`/`multi`, `en`, then alphabetical)
-- `source.packageName`, `source.packageKey`, `source.displayLang`, `source.isEnabled`
+- `ExtensionSource.groupBySource(Iterable<ExtensionSource> sources)` — groups selectable providers
+- `source.sourceGroupKey`, `source.uniqueKey`, `source.packageName`, `source.packageKey`
+- `ExtensionSourceGroup`: `key`, `name`, `primarySource`, `sources`, `languages`, `isMultiLanguage`, `isMultiSource`, `enabledCount`, `enabledSources`
+- `source.displayLang`, `source.isEnabled`
 - `ExtensionPackage`: `sources`, `enabledSources`, `enabledCount`, `isMultiSource`
 
 ## Sessions (`ExtensionSession`)
