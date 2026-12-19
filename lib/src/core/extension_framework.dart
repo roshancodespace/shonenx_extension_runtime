@@ -318,6 +318,32 @@ class ExtensionFramework {
     return mapped.where((s) => s.isEnabled).toList();
   }
 
+  /// Fetches available providers grouped for source selection.
+  Future<List<ExtensionSourceGroup>> fetchAvailableSourceGroups({
+    String? engineId,
+    MediaType? mediaType,
+    bool forceRefresh = false,
+  }) async {
+    return ExtensionSource.groupBySource(await fetchAvailable(
+      engineId: engineId,
+      mediaType: mediaType,
+      forceRefresh: forceRefresh,
+    ));
+  }
+
+  /// Fetches installed providers grouped for source selection.
+  Future<List<ExtensionSourceGroup>> fetchInstalledSourceGroups({
+    String? engineId,
+    MediaType? mediaType,
+    bool includeDisabled = true,
+  }) async {
+    return ExtensionSource.groupBySource(await fetchInstalled(
+      engineId: engineId,
+      mediaType: mediaType,
+      includeDisabled: includeDisabled,
+    ));
+  }
+
   /// Fetches installed extensions grouped by package ([ExtensionPackage]),
   /// keeping multi-language / multi-source extensions together under one entry.
   Future<List<ExtensionPackage>> fetchInstalledPackages({
@@ -402,6 +428,13 @@ class ExtensionFramework {
     }
     await _saveDisabledKeys(next);
   }
+
+  /// Enables or disables all variants of a selectable provider.
+  Future<void> setSourceGroupEnabled(
+    ExtensionSourceGroup group,
+    bool enabled,
+  ) =>
+      setPackageEnabled(group.sources, enabled);
 
   /// Enables or disables all [sources] belonging to a package at once.
   Future<void> setPackageEnabled(
