@@ -37,28 +37,39 @@ final installed = await framework.fetchInstalled();
 final activeOnly = await framework.fetchInstalled(includeDisabled: false);
 ```
 
-## Multi-Language / Multi-Source Packages & Toggling
+## Source Groups & Packages
 
-Many Mihon, Aniyomi, Kotatsu, and CloudStream extensions expose multiple source variants (such as per-language sources including `'all'`) from a single installed package:
+Use source groups for discovery, search, and source pickers:
 
 ```dart
-// Group installed sources by package (`ExtensionSource.packageKey`)
-final packages = await framework.fetchInstalledPackages();
+final groups = await framework.fetchInstalledSourceGroups(
+  mediaType: MediaType.video,
+  includeDisabled: false,
+);
 
-for (final pkg in packages) {
-  print('${pkg.name}: ${pkg.enabledCount}/${pkg.sources.length} enabled');
-  for (final variant in pkg.sources) {
-    print('  - ${variant.displayLang} (enabled=${variant.isEnabled})');
-  }
+for (final group in groups) {
+  print('${group.name}: ${group.languages.join(', ')}');
+  final source = group.primarySource;
 }
+```
 
-// Disable or re-enable a single language/source variant (persisted in framework.storage)
-final enVariant = packages.first.sources.firstWhere((s) => s.lang == 'en');
-await framework.setSourceEnabled(enVariant, false);
+For cached or filtered sources, call `ExtensionSource.groupBySource(sources)`.
+Use `fetchAvailableSourceGroups()` for the available catalog.
 
-// Toggle all variants of a package together
+CloudStream providers sharing an archive remain separate. Aniyomi/Mihon sources with the same provider name and package group together. Engines can supply a stable `metadata['sourceGroupId']` to explicitly group variants within an engine and media type.
+
+For installation and removal, use packages instead:
+
+```dart
+final packages = await framework.fetchInstalledPackages();
+final installedGroups = await framework.fetchInstalledSourceGroups();
+
+await framework.setSourceGroupEnabled(installedGroups.first, false);
+await framework.setSourceEnabled(installedGroups.first.primarySource, true);
 await framework.setPackageEnabled(packages.first.sources, true);
 ```
+
+Source IDs, package keys, and archive metadata are unchanged.
 
 ## Installing, Updating & Uninstalling
 
