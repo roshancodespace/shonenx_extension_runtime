@@ -144,6 +144,52 @@ class ExtensionSource {
   /// multi-source extensions (e.g. `SourceFactory` packs) group together.
   String get packageKey => '$engineId:${packageName ?? name}';
 
+  /// Logical provider identity for source pickers, independent of installation.
+  String get sourceGroupKey {
+    final scope = '${Uri.encodeComponent(engineId)}:${mediaType.name}';
+    final groupId = metadata['sourceGroupId']?.toString().trim();
+    if (groupId != null && groupId.isNotEmpty) {
+      return '$scope:group:${Uri.encodeComponent(groupId)}';
+    }
+    final pkg = packageName;
+    final provider = name.trim().toLowerCase();
+    if ((engineId == 'aniyomi' || engineId == 'mihon') &&
+        pkg != null &&
+        provider.isNotEmpty) {
+      return '$scope:package:${Uri.encodeComponent(pkg)}:${Uri.encodeComponent(provider)}';
+    }
+    return '$scope:source:${Uri.encodeComponent(id)}';
+  }
+
+  /// Groups selectable providers and their language variants.
+  static List<ExtensionSourceGroup> groupBySource(
+    Iterable<ExtensionSource> sources,
+  ) {
+    final grouped = <String, List<ExtensionSource>>{};
+    for (final source in sources) {
+      grouped.putIfAbsent(source.sourceGroupKey, () => []).add(source);
+    }
+    return grouped.entries.map((entry) {
+      final variants = entry.value..sort(_compareVariants);
+      return ExtensionSourceGroup._(entry.key, variants);
+    }).toList();
+  }
+
+  static int _compareVariants(ExtensionSource a, ExtensionSource b) {
+    int rank(String lang) {
+      final value = lang.toLowerCase();
+      if (value == 'all' || value == 'multi') return 0;
+      if (value == 'en' || value == 'english') return 1;
+      return 2;
+    }
+
+    final rankCmp = rank(a.lang).compareTo(rank(b.lang));
+    if (rankCmp != 0) return rankCmp;
+    final langCmp = a.lang.toLowerCase().compareTo(b.lang.toLowerCase());
+    if (langCmp != 0) return langCmp;
+    return a.name.compareTo(b.name);
+  }
+
   /// Uppercase display label for [lang] (defaults to `'ALL'` when empty).
   String get displayLang => lang.isEmpty ? 'ALL' : lang.toUpperCase();
 
@@ -155,23 +201,9 @@ class ExtensionSource {
       grouped.putIfAbsent(s.packageKey, () => []).add(s);
     }
 
-    int langRank(String lang) {
-      final l = lang.toLowerCase();
-      if (l == 'all' || l == 'multi') return 0;
-      if (l == 'en' || l == 'english') return 1;
-      return 2;
-    }
-
     return grouped.entries.map((entry) {
       final list = List<ExtensionSource>.from(entry.value)
-        ..sort((a, b) {
-          final rank = langRank(a.lang).compareTo(langRank(b.lang));
-          if (rank != 0) return rank;
-          final langCmp = a.lang.toLowerCase().compareTo(b.lang.toLowerCase());
-          if (langCmp != 0) return langCmp;
-          return a.name.compareTo(b.name);
-        });
-
+        ..sort(_compareVariants);
       final first = list.first;
       return ExtensionPackage(
         key: entry.key,
@@ -280,6 +312,38 @@ class ExtensionSource {
         'supportsLatest': supportsLatest,
         if (metadata.isNotEmpty) 'metadata': metadata,
       };
+}
+
+/// A selectable provider with one or more source variants.
+class ExtensionSourceGroup {
+  final String key;
+  final List<ExtensionSource> sources;
+
+  ExtensionSourceGroup._(this.key, Iterable<ExtensionSource> sources)
+      : sources = List.unmodifiable(sources);
+
+  ExtensionSource get primarySource => sources.first;
+  String get name => primarySource.name;
+  String get engineId => primarySource.engineId;
+  MediaType get mediaType => primarySource.mediaType;
+  String? get iconUrl => sources
+      .map((source) => source.iconUrl)
+      .firstWhere((url) => url != null && url.isNotEmpty, orElse: () => null);
+
+  /// Distinct language codes in variant order.
+  List<String> get languages => List.unmodifiable(sources.map((source) {
+        final lang = source.lang.trim().toLowerCase();
+        return lang.isEmpty ? 'all' : lang;
+      }).toSet());
+
+  bool get isMultiLanguage => languages.length > 1;
+  bool get isMultiSource => sources.length > 1;
+  bool get isNsfw => sources.any((source) => source.isNsfw);
+  bool get isInstalled => sources.any((source) => source.isInstalled);
+  bool get hasUpdate => sources.any((source) => source.hasUpdate);
+  int get enabledCount => sources.where((source) => source.isEnabled).length;
+  List<ExtensionSource> get enabledSources =>
+      sources.where((source) => source.isEnabled).toList(growable: false);
 }
 
 /// Grouped representation of a single extension package and all source
