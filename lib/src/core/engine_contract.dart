@@ -25,6 +25,15 @@ abstract class ExtensionEngine {
   /// Media types supported by this engine.
   Set<MediaType> get supportedMediaTypes;
 
+  /// User-facing categories, without separate anime and video choices.
+  Set<MediaType> get sourceCategories =>
+      supportedMediaTypes.map((type) => type.sourceCategory).toSet();
+
+  Set<MediaType> mediaTypesForCategory(MediaType category) =>
+      supportedMediaTypes
+          .where((type) => type.sourceCategory == category.sourceCategory)
+          .toSet();
+
   /// Host platforms supported by this engine.
   Set<HostPlatform> get supportedPlatforms;
 
@@ -188,3 +197,4 @@ abstract class ExtensionSession {
   /// Releases session-specific resources, if any.
   Future<void> dispose() async {}
 }
+

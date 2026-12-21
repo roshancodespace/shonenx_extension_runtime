@@ -7,6 +7,11 @@ enum MediaType {
   novel,
   video;
 
+  /// Source-management category; anime remains a valid stored media type.
+  MediaType get sourceCategory => this == MediaType.anime ? MediaType.video : this;
+
+  bool get isVideo => sourceCategory == MediaType.video;
+
   /// Human-readable label for UI display.
   String get label => switch (this) {
         MediaType.anime => 'Anime',
@@ -40,3 +45,4 @@ enum HostPlatform {
       this == HostPlatform.linux ||
       this == HostPlatform.macos;
 }
+
