@@ -41,28 +41,61 @@ class TorrentPreparationException implements Exception {
 }
 
 class TorrentStats {
+  final String? status;
   final int? peers;
+  final int? totalPeers;
+  final int? pendingPeers;
+  final int? halfOpenPeers;
   final int? seeders;
   final double? downloadBytesPerSecond;
+  final double? uploadBytesPerSecond;
+  final int? loadedBytes;
+  final int? torrentBytes;
   final int? preloadedBytes;
   final int? preloadSize;
+  final int? fileCount;
 
   const TorrentStats({
+    this.status,
     this.peers,
+    this.totalPeers,
+    this.pendingPeers,
+    this.halfOpenPeers,
     this.seeders,
     this.downloadBytesPerSecond,
+    this.uploadBytesPerSecond,
+    this.loadedBytes,
+    this.torrentBytes,
     this.preloadedBytes,
     this.preloadSize,
+    this.fileCount,
   });
 
   factory TorrentStats.fromJson(Map<String, dynamic> json) {
-    int? integer(String key) => (json[key] as num?)?.toInt();
+    num? number(String key) {
+      final value = json[key];
+      return value is num && value.isFinite && value >= 0 ? value : null;
+    }
+
+    int? integer(String key) => number(key)?.toInt();
+    final status = json['stat_string'];
+    final files = json['file_stats'];
     return TorrentStats(
+      status: status is String && status.trim().isNotEmpty
+          ? status.trim()
+          : null,
       peers: integer('active_peers'),
+      totalPeers: integer('total_peers'),
+      pendingPeers: integer('pending_peers'),
+      halfOpenPeers: integer('half_open_peers'),
       seeders: integer('connected_seeders'),
-      downloadBytesPerSecond: (json['download_speed'] as num?)?.toDouble(),
+      downloadBytesPerSecond: number('download_speed')?.toDouble(),
+      uploadBytesPerSecond: number('upload_speed')?.toDouble(),
+      loadedBytes: integer('loaded_size'),
+      torrentBytes: integer('torrent_size'),
       preloadedBytes: integer('preloaded_bytes'),
       preloadSize: integer('preload_size'),
+      fileCount: files is List ? files.length : null,
     );
   }
 
