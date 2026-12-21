@@ -28,6 +28,52 @@ class TorrServerFile {
       );
 }
 
+enum TorrentPreparationStage { startingServer, addingTorrent, findingFiles }
+
+enum TorrentFailureKind { cancelled, metadataTimeout, noPlayableFiles, ambiguousFiles }
+
+class TorrentPreparationException implements Exception {
+  final TorrentFailureKind kind;
+  const TorrentPreparationException(this.kind);
+
+  @override
+  String toString() => 'Torrent preparation: ${kind.name}';
+}
+
+class TorrentStats {
+  final int? peers;
+  final int? seeders;
+  final double? downloadBytesPerSecond;
+  final int? preloadedBytes;
+  final int? preloadSize;
+
+  const TorrentStats({
+    this.peers,
+    this.seeders,
+    this.downloadBytesPerSecond,
+    this.preloadedBytes,
+    this.preloadSize,
+  });
+
+  factory TorrentStats.fromJson(Map<String, dynamic> json) {
+    int? integer(String key) => (json[key] as num?)?.toInt();
+    return TorrentStats(
+      peers: integer('active_peers'),
+      seeders: integer('connected_seeders'),
+      downloadBytesPerSecond: (json['download_speed'] as num?)?.toDouble(),
+      preloadedBytes: integer('preloaded_bytes'),
+      preloadSize: integer('preload_size'),
+    );
+  }
+
+  double? get preloadProgress {
+    final size = preloadSize;
+    final loaded = preloadedBytes;
+    if (size == null || size <= 0 || loaded == null || loaded < 0) return null;
+    return (loaded / size).clamp(0.0, 1.0).toDouble();
+  }
+}
+
 /// Companion addon providing local HTTP streaming for magnet and `.torrent` links
 /// via a managed `TorrServer` subprocess.
 class TorrServerAddon extends FrameworkAddon {
@@ -66,6 +112,8 @@ class TorrServerAddon extends FrameworkAddon {
   String? _activeHash;
   Future<void>? _startFuture;
   Future<String>? _streamFuture;
+  int _streamGeneration = 0;
+  int _processGeneration = 0;
 
   @override
   String get id => _addonId;
@@ -82,7 +130,14 @@ class TorrServerAddon extends FrameworkAddon {
   @override
   Stream<AddonState> get stateStream => _stateController.stream;
 
-  bool get isRunning => _process != null && _port != null;
+  bool _ready = false;
+  bool get isRunning => _process != null && _port != null && _ready;
+  bool get isSupported => switch (Abi.current()) {
+    Abi.androidArm || Abi.androidArm64 || Abi.androidX64 || Abi.androidIA32 ||
+    Abi.linuxX64 || Abi.linuxArm64 || Abi.macosX64 || Abi.macosArm64 ||
+    Abi.windowsX64 => true,
+    _ => false,
+  };
   int? get port => _port;
   Uri? get baseUrl => _port == null ? null : Uri.parse('http://127.0.0.1:$_port');
   String? get activeHash => _activeHash;
@@ -118,14 +173,13 @@ class TorrServerAddon extends FrameworkAddon {
 
   @override
   Future<bool> isInstalled() async {
-    if (Platform.isIOS) return false;
+    if (!isSupported) return false;
     if (_dir == null) return false;
     return _binaryFile.exists();
   }
 
   String get _assetName {
-    final isArm = Platform.version.toLowerCase().contains('arm') ||
-        Platform.version.toLowerCase().contains('aarch64');
+    final isArm = Abi.current() == Abi.linuxArm64 || Abi.current() == Abi.macosArm64;
     if (Platform.isWindows) return 'TorrServer-windows-amd64.exe';
     if (Platform.isMacOS) return 'TorrServer-darwin-${isArm ? 'arm64' : 'amd64'}';
     if (Platform.isLinux) return 'TorrServer-linux-${isArm ? 'arm64' : 'amd64'}';
@@ -153,7 +207,7 @@ class TorrServerAddon extends FrameworkAddon {
         }
       }
     } catch (_) {}
-    return _fallbackVersion;
+    return await _ctx.storage.getString(_versionKey) ?? _fallbackVersion;
   }
 
   @override
@@ -168,7 +222,11 @@ class TorrServerAddon extends FrameworkAddon {
 
   @override
   Future<void> install() async {
+    if (!isSupported) throw UnsupportedPlatformException('TorrServer');
     if (_state.isDownloading) return;
+    if (_process != null || _startFuture != null) {
+      throw const ExtensionInstallException('Stop TorrServer before updating');
+    }
     _emit(_state.copyWith(isDownloading: true, progress: 0.0, error: null));
     try {
       final tag = await _fetchLatestTag();
@@ -188,7 +246,10 @@ class TorrServerAddon extends FrameworkAddon {
         },
       );
       if (!Platform.isWindows) {
-        await Process.run('chmod', ['+x', _binaryFile.path]);
+        final result = await Process.run('chmod', ['+x', _binaryFile.path]);
+        if (result.exitCode != 0) {
+          throw const ExtensionInstallException('Unable to make TorrServer executable');
+        }
       }
       await _ctx.storage.setString(_versionKey, tag);
       _emit(_state.copyWith(
@@ -207,6 +268,9 @@ class TorrServerAddon extends FrameworkAddon {
 
   @override
   Future<void> uninstall() async {
+    if (_state.isDownloading) {
+      throw const ExtensionInstallException('Wait for the addon download to finish');
+    }
     await stop();
     if (_dir != null && await _dir!.exists()) {
       await _dir!.delete(recursive: true);
@@ -225,9 +289,9 @@ class TorrServerAddon extends FrameworkAddon {
 
   /// Starts the TorrServer daemon if not already running.
   Future<void> ensureStarted() {
-    if (isRunning) return Future.value();
     final inFlight = _startFuture;
     if (inFlight != null) return inFlight;
+    if (isRunning) return Future.value();
 
     final future = _startImpl().whenComplete(() => _startFuture = null);
     _startFuture = future;
@@ -235,6 +299,7 @@ class TorrServerAddon extends FrameworkAddon {
   }
 
   Future<void> _startImpl() async {
+    final generation = _processGeneration;
     if (!await isInstalled()) {
       throw const ExtensionInstallException(
         'TorrServer is not installed. Call install() first.',
@@ -246,17 +311,27 @@ class TorrServerAddon extends FrameworkAddon {
       await dataDir.create(recursive: true);
     }
 
+    if (generation != _processGeneration) {
+      throw const TorrentPreparationException(TorrentFailureKind.cancelled);
+    }
     final args = ['-p', '$port', '-d', dataDir.path];
     final Process proc;
     if (Platform.isAndroid) {
-      final linker = File('/system/bin/linker64').existsSync()
-          ? '/system/bin/linker64'
-          : '/system/bin/linker';
+      final is64Bit = Abi.current() == Abi.androidArm64 ||
+          Abi.current() == Abi.androidX64;
+      final linker = is64Bit ? '/system/bin/linker64' : '/system/bin/linker';
       proc = await Process.start(linker, [_binaryFile.path, ...args]);
     } else {
       proc = await Process.start(_binaryFile.path, args);
     }
 
+    if (generation != _processGeneration) {
+      proc.kill();
+      await Future.wait([proc.stdout.drain<void>(), proc.stderr.drain<void>()]);
+      throw const TorrentPreparationException(TorrentFailureKind.cancelled);
+    }
+    unawaited(proc.stdout.drain<void>());
+    unawaited(proc.stderr.drain<void>());
     _process = proc;
     _port = port;
 
@@ -265,23 +340,30 @@ class TorrServerAddon extends FrameworkAddon {
       if (identical(_process, proc)) {
         _process = null;
         _port = null;
+        _ready = false;
+        _activeHash = null;
+        _emit(_state.copyWith(error: _state.error));
       }
     }));
 
     final deadline = DateTime.now().add(const Duration(seconds: 12));
     while (DateTime.now().isBefore(deadline)) {
-      if (_process == null) {
+      if (!identical(_process, proc)) {
         throw const RuntimeExecutionException('TorrServer exited before becoming ready');
       }
       try {
         final res = await _ctx.httpClient
             .get(Uri.parse('http://127.0.0.1:$port/echo'))
             .timeout(const Duration(seconds: 1));
-        if (res.statusCode == 200) return;
+        if (res.statusCode == 200 && identical(_process, proc)) {
+          _ready = true;
+          _emit(_state.copyWith(error: _state.error));
+          return;
+        }
       } catch (_) {}
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    await stop();
+    if (identical(_process, proc)) await stop();
     throw const RuntimeExecutionException('TorrServer timed out waiting for readiness');
   }
 
@@ -291,18 +373,35 @@ class TorrServerAddon extends FrameworkAddon {
     String? title,
     String? episode,
     int? preferredFileIndex,
+    void Function(TorrentPreparationStage)? onStage,
+    bool Function()? isCancelled,
   }) {
-    final inFlight = _streamFuture;
-    if (inFlight != null) return inFlight;
+    final previous = _streamFuture;
+    final generation = ++_streamGeneration;
+    bool cancelled() => generation != _streamGeneration ||
+        (isCancelled?.call() ?? false);
 
-    final future = _startStreamImpl(
-      url: url,
-      title: title,
-      episode: episode,
-      preferredFileIndex: preferredFileIndex,
-    ).whenComplete(() => _streamFuture = null);
+    Future<String> run() async {
+      if (previous != null) {
+        try {
+          await previous;
+        } catch (_) {}
+      }
+      return _startStreamImpl(
+        url: url,
+        title: title,
+        episode: episode,
+        preferredFileIndex: preferredFileIndex,
+        onStage: onStage,
+        isCancelled: cancelled,
+      );
+    }
+
+    final future = run();
     _streamFuture = future;
-    return future;
+    return future.whenComplete(() {
+      if (identical(_streamFuture, future)) _streamFuture = null;
+    });
   }
 
   Future<String> _startStreamImpl({
@@ -310,9 +409,22 @@ class TorrServerAddon extends FrameworkAddon {
     String? title,
     String? episode,
     int? preferredFileIndex,
+    void Function(TorrentPreparationStage)? onStage,
+    required bool Function() isCancelled,
   }) async {
+    void checkCancellation() {
+      if (isCancelled()) {
+        throw const TorrentPreparationException(TorrentFailureKind.cancelled);
+      }
+    }
+
+    checkCancellation();
+    _activeHash = null;
+    onStage?.call(TorrentPreparationStage.startingServer);
     await ensureStarted();
+    checkCancellation();
     final base = baseUrl!;
+    onStage?.call(TorrentPreparationStage.addingTorrent);
 
     final addRes = await _ctx.httpClient
         .post(
@@ -327,6 +439,7 @@ class TorrServerAddon extends FrameworkAddon {
         )
         .timeout(const Duration(seconds: 20));
 
+    checkCancellation();
     if (addRes.statusCode != 200) {
       throw RuntimeExecutionException(
         'TorrServer add failed (${addRes.statusCode}): ${addRes.body}',
@@ -339,28 +452,35 @@ class TorrServerAddon extends FrameworkAddon {
       throw const RuntimeExecutionException('TorrServer did not return a torrent hash');
     }
     _activeHash = hash;
+    onStage?.call(TorrentPreparationStage.findingFiles);
 
     var files = _parseFiles(added['file_stats']);
     final deadline = DateTime.now().add(const Duration(seconds: 25));
     while (files.isEmpty && DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 400));
+      checkCancellation();
       final statRes = await _ctx.httpClient.post(
         base.resolve('/torrents'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'action': 'get', 'hash': hash}),
-      );
+      ).timeout(const Duration(seconds: 4));
+      checkCancellation();
       if (statRes.statusCode == 200) {
         final statMap = jsonDecode(statRes.body) as Map<String, dynamic>;
         files = _parseFiles(statMap['file_stats']);
       }
     }
 
+    checkCancellation();
+    if (files.isEmpty) {
+      throw const TorrentPreparationException(TorrentFailureKind.metadataTimeout);
+    }
     final chosen = _pickFile(
       files,
       episode: episode,
       preferredFileIndex: preferredFileIndex,
     );
-    final index = chosen?.id ?? preferredFileIndex ?? 1;
+    final index = chosen.id;
     return base
         .resolve('/stream')
         .replace(queryParameters: {'link': hash, 'index': '$index', 'play': ''})
@@ -371,46 +491,62 @@ class TorrServerAddon extends FrameworkAddon {
     if (raw is! List) return const [];
     return raw
         .whereType<Map<dynamic, dynamic>>()
+        .where((m) => m['id'] is int && m['path'] is String)
         .map((m) => TorrServerFile.fromJson(Map<String, dynamic>.from(m)))
         .toList();
   }
 
-  TorrServerFile? _pickFile(
+  TorrServerFile _pickFile(
     List<TorrServerFile> files, {
     String? episode,
     int? preferredFileIndex,
   }) {
-    if (files.isEmpty) return null;
+    final pool = files.where((f) =>
+        _streamableExtensions.contains(p.extension(f.path).toLowerCase())).toList();
+    if (pool.isEmpty) {
+      throw const TorrentPreparationException(TorrentFailureKind.noPlayableFiles);
+    }
     if (preferredFileIndex != null) {
-      for (final f in files) {
+      for (final f in pool) {
         if (f.id == preferredFileIndex) return f;
       }
     }
-    final streamable = files
-        .where((f) => _streamableExtensions.contains(p.extension(f.path).toLowerCase()))
-        .toList();
-    final pool = streamable.isNotEmpty ? streamable : files;
-
+    if (pool.length == 1) return pool.first;
     if (episode != null && episode.trim().isNotEmpty) {
-      final epNum = episode.trim();
-      final epRegex = RegExp('(?:^|[^0-9])$epNum(?:[^0-9]|\$)');
-      for (final f in pool) {
-        if (epRegex.hasMatch(p.basenameWithoutExtension(f.path))) {
-          return f;
-        }
-      }
+      final epNum = RegExp.escape(episode.trim());
+      final epRegex = RegExp('(?:^|[^0-9])0*$epNum(?:[^0-9]|\$)');
+      final matches = pool.where((f) =>
+          epRegex.hasMatch(p.basenameWithoutExtension(f.path))).toList();
+      if (matches.length == 1) return matches.single;
     }
+    throw const TorrentPreparationException(TorrentFailureKind.ambiguousFiles);
+  }
 
-    pool.sort((a, b) => b.length.compareTo(a.length));
-    return pool.first;
+  Future<TorrentStats?> getActiveStats() async {
+    final base = baseUrl;
+    final hash = _activeHash;
+    if (!isRunning || base == null || hash == null) return null;
+    final response = await _ctx.httpClient.post(
+      base.resolve('/torrents'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'action': 'get', 'hash': hash}),
+    ).timeout(const Duration(seconds: 4));
+    if (response.statusCode != 200 || hash != _activeHash || base != baseUrl) {
+      return null;
+    }
+    return TorrentStats.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
   /// Stops the active stream and terminates the TorrServer process.
   Future<void> stop() async {
+    ++_streamGeneration;
+    ++_processGeneration;
+    _ready = false;
     _activeHash = null;
     _port = null;
     final proc = _process;
     _process = null;
+    if (proc != null) _emit(_state.copyWith(error: _state.error));
     if (proc != null) {
       proc.kill(ProcessSignal.sigterm);
       await proc.exitCode.timeout(
