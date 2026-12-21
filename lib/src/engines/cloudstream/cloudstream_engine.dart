@@ -236,6 +236,7 @@ class CloudStreamEngine extends ExtensionEngine {
       if (isMeta && jarName != null && jarName.isNotEmpty) {
         metaByJar[jarName] = s;
       }
+      if (isMeta) return;
       final rawId = s.id.toLowerCase();
       availByKey[rawId] = s;
       availByKey[rawId.replaceFirst(RegExp(r'^cs_'), '')] = s;
@@ -299,7 +300,7 @@ class CloudStreamEngine extends ExtensionEngine {
         );
       }
 
-      final version = map['version']?.toString() ?? resolvedMeta?.version ?? '1.0.0';
+      final version = map['version']?.toString() ?? meta?.version ?? avail?.version ?? '1.0.0';
       final resolvedJarName = jarName.isNotEmpty
           ? jarName
           : (resolvedMeta?.metadata['jarName']?.toString() ?? '');

@@ -3,8 +3,10 @@ import 'dart:typed_data';
 import '../models/extension_source.dart';
 import '../models/media_models.dart';
 import '../models/media_type.dart';
+import '../services/version_comparator.dart';
 import 'cancellation.dart';
 import 'engine_context.dart';
+import 'errors.dart';
 
 /// Contract implemented by every extension ecosystem (e.g. Aniyomi, Mihon, Kotatsu, CloudStream).
 ///
@@ -86,8 +88,28 @@ abstract class ExtensionEngine {
   Future<void> update(
     ExtensionSource source, {
     void Function(double progress)? onProgress,
-  }) =>
-      install(source, onProgress: onProgress);
+  }) async {
+    final available = await fetchAvailable(mediaType: source.mediaType);
+    final matches = available.where((candidate) {
+      if (candidate.engineId != source.engineId) return false;
+      if (source.repoUrl != null && candidate.repoUrl != source.repoUrl) {
+        return false;
+      }
+      return candidate.id == source.id ||
+          candidate.id == source.metadata['sourceId'] ||
+          (source.packageName != null &&
+              candidate.packageName == source.packageName);
+    }).toList();
+    if (matches.isEmpty) {
+      throw ExtensionInstallException(
+        'No repository package found for ${source.name}',
+      );
+    }
+    final latest = matches.reduce((a, b) =>
+        isNewerVersion(b.version, a.version) ? b : a);
+    if (!isNewerVersion(latest.version, source.version)) return;
+    await install(latest, onProgress: onProgress);
+  }
 
   /// Opens an execution session for an installed [source].
   ExtensionSession openSession(ExtensionSource source);
@@ -128,6 +150,13 @@ abstract class ExtensionSession {
     CancellationToken? cancellationToken,
   }) async =>
       const [];
+
+  /// Fetches the readable text (plain text or HTML) of a novel chapter.
+  Future<String> getChapterText(
+    MediaEpisode episode, {
+    CancellationToken? cancellationToken,
+  }) =>
+      throw const RuntimeExecutionException('Novel text is not supported by this source.');
 
   /// Fetches playable video streams for anime/video sources.
   Future<List<VideoStream>> getVideoList(

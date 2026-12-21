@@ -12,6 +12,7 @@ import '../../models/media_models.dart';
 import '../../models/media_type.dart';
 import '../../runtime/contracts/runtime_provider.dart';
 import '../../services/repository_store.dart';
+import '../../services/version_comparator.dart';
 
 /// Extension engine for **Sora** JavaScript modules (`scriptUrl` / `.js`).
 ///
@@ -190,8 +191,17 @@ class SoraEngine extends ExtensionEngine {
   @override
   Future<List<ExtensionSource>> fetchInstalled({MediaType? mediaType}) async {
     final installed = await _repoStore!.loadCachedCatalog('installed');
+    final available = await _repoStore!.loadCachedCatalog();
+    final byId = {for (final source in available) source.id: source};
     return _filterByMediaType(
-      installed.map((s) => s.copyWith(isInstalled: true)).toList(),
+      installed.map((s) {
+        final latest = byId[s.id];
+        return s.copyWith(
+          isInstalled: true,
+          latestVersion: latest?.version,
+          hasUpdate: latest != null && isNewerVersion(latest.version, s.version),
+        );
+      }).toList(),
       mediaType,
     );
   }
@@ -385,7 +395,9 @@ class SoraSession extends ExtensionSession {
     CancellationToken? cancellationToken,
   }) async {
     final epMethod =
-        source.mediaType == MediaType.manga ? 'extractChapters' : 'extractEpisodes';
+        source.mediaType == MediaType.manga || source.mediaType == MediaType.novel
+            ? 'extractChapters'
+            : 'extractEpisodes';
     final rawEps = await _call(
       epMethod,
       [item.url],
@@ -455,6 +467,22 @@ class SoraSession extends ExtensionSession {
       }
     }
     return pages;
+  }
+
+  @override
+  Future<String> getChapterText(
+    MediaEpisode episode, {
+    CancellationToken? cancellationToken,
+  }) async {
+    final raw = await _call(
+      'extractText',
+      [episode.url],
+      cancellationToken: cancellationToken,
+    );
+    if (raw is! String || raw.trim().isEmpty) {
+      throw const RuntimeExecutionException('No readable novel chapter text found.');
+    }
+    return raw;
   }
 
   @override
