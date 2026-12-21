@@ -222,6 +222,7 @@ $sourceCode
     extractChapters: typeof extractChapters === 'function' ? extractChapters : undefined,
     extractStreamUrl: typeof extractStreamUrl === 'function' ? extractStreamUrl : undefined,
     extractImages: typeof extractImages === 'function' ? extractImages : undefined,
+    extractText: typeof extractText === 'function' ? extractText : undefined,
   };
 })();
 ''';

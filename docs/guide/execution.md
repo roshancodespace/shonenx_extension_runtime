@@ -27,8 +27,12 @@ final session = framework.openSession(source);
 try {
   final detail = await session.getDetail(item);
 
-  if (source.mediaType == MediaType.manga || source.mediaType == MediaType.novel) {
-    // Manga / Novel chapters -> page images
+  if (source.mediaType == MediaType.novel) {
+    final text = await session.getChapterText(detail.episodes.first);
+    // Render text or sanitized HTML in your novel reader.
+    print(text);
+  } else if (source.mediaType == MediaType.manga) {
+    // Manga chapters -> page images
     final pages = await session.getPageList(detail.episodes.first);
     for (final page in pages) {
       print('Page ${page.index}: ${page.imageUrl}');

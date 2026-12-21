@@ -467,6 +467,19 @@ class ExtensionFramework {
     await engine.install(source, onProgress: onProgress);
   }
 
+  /// Updates [source] using its owning engine's repository catalog.
+  Future<void> update(
+    ExtensionSource source, {
+    void Function(double progress)? onProgress,
+  }) async {
+    _ensureActive();
+    final engine = engines.require(source.engineId);
+    if (!engine.isSupportedOnCurrentPlatform) {
+      throw UnsupportedPlatformException('Engine "${engine.id}"');
+    }
+    await engine.update(source, onProgress: onProgress);
+  }
+
   /// Uninstalls [source] using its owning engine.
   Future<void> uninstall(ExtensionSource source) async {
     _ensureActive();

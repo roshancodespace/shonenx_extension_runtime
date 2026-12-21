@@ -39,6 +39,10 @@ class _MockJsTransport implements RuntimeTransport {
         'extractEpisodes' => [
             {'number': 1, 'href': 'https://sora.example/ep/1', 'title': 'Episode 1'}
           ],
+        'extractChapters' => [
+            {'number': 1, 'href': 'https://sora.example/ch/1', 'title': 'Chapter 1'}
+          ],
+        'extractText' => '<p>Chapter text.</p>',
         'extractDetails' => [
             {'description': 'Great show', 'author': 'Author X'}
           ],
@@ -115,6 +119,7 @@ void main() {
   });
 
   test('SoraEngine discovers, installs, and executes JS modules', () async {
+    var version = '1.0.0';
     final httpClient = MockClient((req) async {
       if (req.url.toString().endsWith('repo.json')) {
         return http.Response(
@@ -123,7 +128,7 @@ void main() {
               'sourceName': 'SampleSora',
               'type': 'anime',
               'language': 'en',
-              'version': '1.0.0',
+              'version': version,
               'scriptUrl': 'https://sora.example/sample.js',
             }
           ]),
@@ -154,7 +159,17 @@ void main() {
     final installed = await framework.fetchInstalled(engineId: 'sora');
     expect(installed, hasLength(1));
 
-    final session = framework.openSession(installed.first);
+    version = '1.1.0';
+    await framework.fetchAvailable(engineId: 'sora', forceRefresh: true);
+    final outdated = (await framework.fetchInstalled(engineId: 'sora')).single;
+    expect(outdated.hasUpdate, isTrue);
+    expect(outdated.latestVersion, '1.1.0');
+    await framework.update(outdated);
+    final updated = (await framework.fetchInstalled(engineId: 'sora')).single;
+    expect(updated.version, '1.1.0');
+    expect(updated.hasUpdate, isFalse);
+
+    final session = framework.openSession(updated);
     final search = await session.search('test', 1);
     expect(search.items.single.title, 'Sora Anime');
 
@@ -165,6 +180,14 @@ void main() {
     final videos = await session.getVideoList(detail.episodes.single);
     expect(videos.single.url, 'https://cdn.example/master.m3u8');
 
+    final novel = updated.copyWith(mediaType: MediaType.novel);
+    final novelSession = framework.openSession(novel);
+    final novelDetail = await novelSession.getDetail(search.items.single);
+    expect(novelDetail.episodes.single.name, 'Chapter 1');
+    expect(await novelSession.getChapterText(novelDetail.episodes.single),
+        '<p>Chapter text.</p>');
+    await novelSession.dispose();
+    await session.dispose();
     await framework.dispose();
   });
 }
