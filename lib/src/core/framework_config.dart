@@ -27,6 +27,12 @@ class FrameworkConfig {
   /// Engines to register during framework initialization.
   final List<ExtensionEngine> engines;
 
+  /// Register the runtime's built-in engines when no explicit list is supplied.
+  final bool registerDefaultEngines;
+
+  /// Engines excluded from the default list.
+  final Set<String> disabledEngineIds;
+
   /// Runtime providers to register during framework initialization.
   final List<RuntimeProvider> runtimes;
 
@@ -53,6 +59,8 @@ class FrameworkConfig {
     this.storage,
     this.httpClient,
     this.engines = const [],
+    this.registerDefaultEngines = true,
+    this.disabledEngineIds = const {},
     this.runtimes = const [],
     this.addons = const [],
     this.logLevel = LogLevel.info,
@@ -62,3 +70,4 @@ class FrameworkConfig {
     this.registerDefaultAddons = true,
   });
 }
+

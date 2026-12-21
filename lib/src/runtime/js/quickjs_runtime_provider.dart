@@ -9,6 +9,7 @@ import '../../core/errors.dart';
 import '../../core/logging.dart';
 import '../../models/media_type.dart';
 import '../contracts/runtime_provider.dart';
+import 'lnreader_html.dart';
 
 /// In-process QuickJS [RuntimeProvider] used by JavaScript-based engines
 /// such as [SoraEngine] across all platforms including iOS.
@@ -127,6 +128,9 @@ class _QuickJsTransport implements RuntimeTransport {
   final FrameworkLogger logger;
   late final JavascriptRuntime _runtime;
   bool _started = false;
+  int _nextCall = 0;
+  int _activeCalls = 0;
+  final _html = LnReaderHtmlBridge();
 
   _QuickJsTransport({
     required this.httpClient,
@@ -136,6 +140,7 @@ class _QuickJsTransport implements RuntimeTransport {
   Future<void> start() async {
     if (_started) return;
     _runtime = getJavascriptRuntime();
+    _html.register(_runtime);
     _runtime.onMessage('bridge', _handleBridgeMessage);
     _runtime.evaluate(r'''
       var fjs = {
@@ -153,15 +158,48 @@ class _QuickJsTransport implements RuntimeTransport {
           body
         });
         const res = await sendMessage("bridge", payload);
+        const responseHeaders = res.headers || {};
+        Object.defineProperty(responseHeaders, 'get', {
+          enumerable: false,
+          value: name => responseHeaders[String(name).toLowerCase()] || null
+        });
         return {
           status: res.status,
-          headers: res.headers,
+          url,
+          headers: responseHeaders,
           ok: res.status >= 200 && res.status < 300,
           json: () => Promise.resolve(JSON.parse(res.body)),
           text: () => Promise.resolve(res.body)
         };
       }
-      const fetch = fetchv2;
+      async function fetch(url, headers = {}) {
+        return (await fetchv2(url, headers)).text();
+      }
+      const __base64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      function btoa(value) {
+        let out = '';
+        for (let i = 0; i < value.length; i += 3) {
+          const a = value.charCodeAt(i), b = value.charCodeAt(i + 1) || 0,
+                c = value.charCodeAt(i + 2) || 0;
+          if (a > 255 || b > 255 || c > 255) throw new Error('Invalid binary string');
+          const n = (a << 16) | (b << 8) | c;
+          out += __base64[(n >> 18) & 63] + __base64[(n >> 12) & 63] +
+            (i + 1 < value.length ? __base64[(n >> 6) & 63] : '=') +
+            (i + 2 < value.length ? __base64[n & 63] : '=');
+        }
+        return out;
+      }
+      function atob(value) {
+        let out = '', bits = 0, n = 0;
+        for (const c of value.replace(/\s/g, '').replace(/=+$/, '')) {
+          const v = __base64.indexOf(c);
+          if (v < 0) throw new Error('Invalid base64');
+          n = (n << 6) | v; bits += 6;
+          if (bits >= 8) { bits -= 8; out += String.fromCharCode((n >> bits) & 255); }
+        }
+        return out;
+      }
+      const __calls = Object.create(null);
     ''');
     _started = true;
   }
@@ -223,6 +261,11 @@ $sourceCode
     extractStreamUrl: typeof extractStreamUrl === 'function' ? extractStreamUrl : undefined,
     extractImages: typeof extractImages === 'function' ? extractImages : undefined,
     extractText: typeof extractText === 'function' ? extractText : undefined,
+    popularNovels: typeof popularNovels === 'function' ? popularNovels : undefined,
+    searchNovels: typeof searchNovels === 'function' ? searchNovels : undefined,
+    parseNovel: typeof parseNovel === 'function' ? parseNovel : undefined,
+    parsePage: typeof parsePage === 'function' ? parsePage : undefined,
+    parseChapter: typeof parseChapter === 'function' ? parseChapter : undefined,
   };
 })();
 ''';
@@ -239,20 +282,50 @@ $sourceCode
         final fnName = arguments['fn'] as String;
         final params = arguments['params'] as List<dynamic>? ?? const [];
         final encodedParams = params.map(jsonEncode).join(', ');
-        final script =
-            'Promise.resolve(globalThis[${jsonEncode(moduleName)}][${jsonEncode(fnName)}]($encodedParams))'
-            '.then(r => typeof r === "string" ? r : JSON.stringify(r))';
-        final evalRes = await _runtime.evaluateAsync(script).timeout(timeout);
-        if (evalRes.isError) {
-          throw RuntimeExecutionException(
-            'JS "$moduleName.$fnName" failed: ${evalRes.stringResult}',
-          );
+        final callId = _nextCall++;
+        final target = 'globalThis[${jsonEncode(moduleName)}][${jsonEncode(fnName)}]';
+        final start = _runtime.evaluate('''
+          __calls[$callId] = {done: false};
+          Promise.resolve().then(() => $target($encodedParams)).then(
+            result => {
+              if (__calls[$callId]) __calls[$callId] = {done: true, result};
+            },
+            error => {
+              if (__calls[$callId]) __calls[$callId] = {done: true, error: String(error)};
+            });
+        ''');
+        if (start.isError) {
+          throw RuntimeExecutionException(start.stringResult);
         }
-        final raw = evalRes.stringResult;
+        _activeCalls++;
+        final watch = Stopwatch()..start();
         try {
-          return jsonDecode(raw);
-        } catch (_) {
-          return raw;
+          while (_started && watch.elapsed < timeout) {
+            cancellationToken?.throwIfCancelled();
+            _runtime.executePendingJob();
+            final value = _runtime.evaluate('JSON.stringify(__calls[$callId])');
+            if (value.isError) throw RuntimeExecutionException(value.stringResult);
+            final state = jsonDecode(value.stringResult) as Map;
+            if (state['done'] == true) {
+              if (state['error'] != null) {
+                throw RuntimeExecutionException('JS "$moduleName.$fnName" failed: ${state['error']}');
+              }
+              final result = state['result'];
+              if (result is String) {
+                try {
+                  return jsonDecode(result);
+                } on FormatException {
+                  return result;
+                }
+              }
+              return result;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          throw RuntimeExecutionException('JS "$moduleName.$fnName" timed out or runtime stopped');
+        } finally {
+          if (_started) _runtime.evaluate('delete __calls[$callId]');
+          if (--_activeCalls == 0) _html.clear();
         }
 
       default:
@@ -274,7 +347,9 @@ $sourceCode
   Future<void> dispose() async {
     if (_started) {
       _runtime.dispose();
+      _html.clear();
       _started = false;
     }
   }
 }
+

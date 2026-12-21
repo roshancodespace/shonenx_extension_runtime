@@ -109,6 +109,28 @@ void main() {
     }
   });
 
+  test('Default engines and opt-outs are owned by the framework', () async {
+    final dir = await Directory.systemTemp.createTemp();
+    final framework = await ExtensionFramework.initialize(
+      config: FrameworkConfig(
+        storageDirectory: dir,
+        registerDefaultRuntimes: false,
+        registerDefaultAddons: false,
+        disabledEngineIds: {'sora'},
+      ),
+    );
+    try {
+      expect(framework.engines.all.map((e) => e.id), contains('lnreader'));
+      expect(framework.engines.find('sora'), isNull);
+      expect(AniyomiEngine().sourceCategories, {MediaType.video, MediaType.manga});
+      expect(SoraEngine().sourceCategories, {MediaType.video, MediaType.manga, MediaType.novel});
+      expect(SoraEngine().mediaTypesForCategory(MediaType.video), {MediaType.anime, MediaType.video});
+    } finally {
+      await framework.dispose();
+      await dir.delete(recursive: true);
+    }
+  });
+
   test('Framework initializes, registers engines, and disposes cleanly', () async {
     final fakeRuntime = _FakeRuntimeProvider('jvm');
     final framework = await ExtensionFramework.initialize(
@@ -337,3 +359,4 @@ class _FakeEngine extends ExtensionEngine {
   @override
   Future<void> dispose() async {}
 }
+

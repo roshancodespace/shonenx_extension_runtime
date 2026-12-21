@@ -29,6 +29,14 @@ class _MockJsTransport implements RuntimeTransport {
     if (method == 'callMethod') {
       final fn = arguments['fn'] as String;
       return switch (fn) {
+        'searchNovels' || 'popularNovels' => [
+            {'name': 'Novel', 'path': '/novel', 'cover': 'https://example.org/cover.jpg'}
+          ],
+        'parseNovel' => {
+            'name': 'Novel', 'path': '/novel', 'summary': 'Summary',
+            'chapters': [{'name': 'Chapter 1', 'path': '/chapter', 'chapterNumber': 1}]
+          },
+        'parseChapter' => '<p>Novel chapter</p>',
         'searchResults' => [
             {
               'title': 'Sora Anime',
@@ -48,7 +56,7 @@ class _MockJsTransport implements RuntimeTransport {
           ],
         'extractStreamUrl' => {
             'streams': [
-              {'streamUrl': 'https://cdn.example/master.m3u8', 'title': '1080p'}
+              {'streamUrl': 'https://cdn.example/master.m3u8', 'title': '1080p', 'headers': {'Referer': 'https://sora.example/'}}
             ]
           },
         _ => null,
@@ -118,6 +126,41 @@ void main() {
     }
   });
 
+  test('LNReader catalog, install, novel details and chapter mapping', () async {
+    final framework = await ExtensionFramework.initialize(
+      config: FrameworkConfig(
+        storageDirectory: tempDir,
+        registerDefaultRuntimes: false,
+        registerDefaultAddons: false,
+        runtimes: [_MockJsProvider()],
+        engines: [LnReaderEngine()],
+        httpClient: MockClient((req) async => req.url.path.endsWith('.json')
+            ? http.Response(jsonEncode([
+                {'id': 'sample', 'name': 'Sample', 'lang': 'en',
+                 'version': '1.0.0', 'site': 'https://example.org',
+                 'url': 'sample.js'}
+              ]), 200)
+            : http.Response('module.exports.default = {};', 200)),
+      ),
+    );
+    try {
+      await framework.engines.require('lnreader').addRepository('https://example.org/plugins.json');
+      final source = (await framework.fetchAvailable(engineId: 'lnreader')).single;
+      expect(source.mediaType, MediaType.novel);
+      expect(source.packageUrl, 'https://example.org/sample.js');
+      await framework.install(source);
+      final session = framework.openSession((await framework.fetchInstalled(engineId: 'lnreader')).single);
+      final result = await session.search('novel', 1);
+      final detail = await session.getDetail(result.items.single);
+      expect(detail.item.description, 'Summary');
+      expect(detail.episodes.single.number, 1);
+      expect(await session.getChapterText(detail.episodes.single), '<p>Novel chapter</p>');
+      await session.dispose();
+    } finally {
+      await framework.dispose();
+    }
+  });
+
   test('SoraEngine discovers, installs, and executes JS modules', () async {
     var version = '1.0.0';
     final httpClient = MockClient((req) async {
@@ -179,6 +222,7 @@ void main() {
 
     final videos = await session.getVideoList(detail.episodes.single);
     expect(videos.single.url, 'https://cdn.example/master.m3u8');
+    expect(videos.single.headers['Referer'], 'https://sora.example/');
 
     final novel = updated.copyWith(mediaType: MediaType.novel);
     final novelSession = framework.openSession(novel);
@@ -191,3 +235,4 @@ void main() {
     await framework.dispose();
   });
 }
+

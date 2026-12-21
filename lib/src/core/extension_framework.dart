@@ -10,6 +10,11 @@ import '../addons/addon_contract.dart';
 import '../addons/addon_manager.dart';
 import '../addons/torrserver/torrserver_addon.dart';
 import '../models/extension_source.dart';
+import '../engines/aniyomi/aniyomi_engine.dart';
+import '../engines/cloudstream/cloudstream_engine.dart';
+import '../engines/kotatsu/kotatsu_engine.dart';
+import '../engines/lnreader/lnreader_engine.dart';
+import '../engines/sora/sora_engine.dart';
 import '../models/media_type.dart';
 import '../runtime/contracts/runtime_registry.dart';
 import '../runtime/java/jvm_runtime_provider.dart';
@@ -178,8 +183,15 @@ class ExtensionFramework {
       network: network,
     );
 
-    for (final engine in config.engines) {
-      await framework.registerEngine(engine);
+    final configuredEngines = config.engines.isNotEmpty
+        ? config.engines
+        : config.registerDefaultEngines
+            ? [AniyomiEngine(), KotatsuEngine(), CloudStreamEngine(), SoraEngine(), LnReaderEngine()]
+            : <ExtensionEngine>[];
+    for (final engine in configuredEngines) {
+      if (!config.disabledEngineIds.contains(engine.id)) {
+        await framework.registerEngine(engine);
+      }
     }
 
     return framework;
@@ -594,3 +606,4 @@ class ExtensionFramework {
     await logger.dispose();
   }
 }
+
