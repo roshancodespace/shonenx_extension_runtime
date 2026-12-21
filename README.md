@@ -32,7 +32,7 @@ Use `engine.sourceCategories` to present Video, Manga and Novel categories. `eng
 
 ### LNReader (experimental)
 
-Add the published LNReader `plugins.min.json` repository as a Novel repository. The runtime maps the CommonJS plugin contract for search, popular/latest, details and chapter text. Plugins requiring Cheerio, htmlparser2, persistent plugin storage, WebView, protobuf or crypto helpers are not supported yet. Unsupported imports report the missing library rather than returning empty results.
+Add the published LNReader `plugins.min.json` repository as a Novel repository. The runtime maps the CommonJS plugin contract for search, popular/latest, details and chapter text. Common Cheerio DOM queries and mutation are supported through the Dart HTML parser. Complex Cheerio-specific selectors and plugins requiring htmlparser2, persistent plugin storage, WebView, protobuf or crypto helpers are not supported yet. Unsupported imports report the missing library rather than returning empty results.
 
 ## License
 

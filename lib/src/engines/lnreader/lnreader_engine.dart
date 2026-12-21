@@ -74,6 +74,7 @@ const plugin = (() => {
   const fetchText = async (url, init) => (await fetchApi(url, init)).text();
   const require = (name) => {
     switch (name) {
+      case 'cheerio': return lnReaderCheerio;
       case '@libs/fetch': return {fetchApi, fetchText};
       case '@libs/novelStatus': return {NovelStatus: {
         Unknown: 'Unknown', Ongoing: 'Ongoing', Completed: 'Completed',

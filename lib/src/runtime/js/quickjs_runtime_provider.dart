@@ -9,6 +9,7 @@ import '../../core/errors.dart';
 import '../../core/logging.dart';
 import '../../models/media_type.dart';
 import '../contracts/runtime_provider.dart';
+import 'lnreader_html.dart';
 
 /// In-process QuickJS [RuntimeProvider] used by JavaScript-based engines
 /// such as [SoraEngine] across all platforms including iOS.
@@ -128,6 +129,8 @@ class _QuickJsTransport implements RuntimeTransport {
   late final JavascriptRuntime _runtime;
   bool _started = false;
   int _nextCall = 0;
+  int _activeCalls = 0;
+  final _html = LnReaderHtmlBridge();
 
   _QuickJsTransport({
     required this.httpClient,
@@ -137,6 +140,7 @@ class _QuickJsTransport implements RuntimeTransport {
   Future<void> start() async {
     if (_started) return;
     _runtime = getJavascriptRuntime();
+    _html.register(_runtime);
     _runtime.onMessage('bridge', _handleBridgeMessage);
     _runtime.evaluate(r'''
       var fjs = {
@@ -293,6 +297,7 @@ $sourceCode
         if (start.isError) {
           throw RuntimeExecutionException(start.stringResult);
         }
+        _activeCalls++;
         final watch = Stopwatch()..start();
         try {
           while (_started && watch.elapsed < timeout) {
@@ -320,6 +325,7 @@ $sourceCode
           throw RuntimeExecutionException('JS "$moduleName.$fnName" timed out or runtime stopped');
         } finally {
           if (_started) _runtime.evaluate('delete __calls[$callId]');
+          if (--_activeCalls == 0) _html.clear();
         }
 
       default:
@@ -341,6 +347,7 @@ $sourceCode
   Future<void> dispose() async {
     if (_started) {
       _runtime.dispose();
+      _html.clear();
       _started = false;
     }
   }
