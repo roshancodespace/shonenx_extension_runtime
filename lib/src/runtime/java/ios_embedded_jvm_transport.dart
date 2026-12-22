@@ -97,13 +97,13 @@ class IosEmbeddedJvmTransport implements RuntimeTransport {
       }
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       if (decoded['success'] == false) {
-        throw RuntimeExecutionException(
+        throw RuntimeExecutionException.fromRemote(
           decoded['error']?.toString() ?? 'iOS JVM call "$method" failed',
         );
       }
       return decoded['data'];
     } on PlatformException catch (e, st) {
-      throw RuntimeExecutionException(
+      throw RuntimeExecutionException.fromRemote(
         e.message ?? 'iOS JVM call "$method" failed',
         cause: e,
         stackTrace: st,

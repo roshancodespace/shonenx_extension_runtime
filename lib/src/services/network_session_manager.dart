@@ -32,7 +32,8 @@ class NetworkSessionManager {
     return _userAgentsByHost[host];
   }
 
-  /// Stores cookies for [url]'s host and forwards them to active runtimes.
+  /// Stores cookies for [url]'s host and attempts to notify active runtimes.
+  /// Completion does not confirm website access.
   Future<void> setCookies(String url, String cookieHeader) async {
     final host = Uri.tryParse(url)?.host;
     if (host != null && host.isNotEmpty) {
@@ -41,7 +42,8 @@ class NetworkSessionManager {
     await _broadcast('setCookies', {'url': url, 'cookieString': cookieHeader});
   }
 
-  /// Stores a User-Agent override for [url]'s host and forwards it to active runtimes.
+  /// Stores a User-Agent override and attempts to notify active runtimes.
+  /// Completion does not confirm website access.
   Future<void> setUserAgent(String url, String userAgent) async {
     final host = Uri.tryParse(url)?.host;
     if (host != null && host.isNotEmpty) {
@@ -93,8 +95,8 @@ class NetworkSessionManager {
       if (transport == null || !provider.status.isReady) continue;
       try {
         await transport.invoke(method, args);
-      } catch (e) {
-        _logger.debug('Network', '$method ignored by ${provider.id}: $e');
+      } catch (_) {
+        _logger.warning('Network', '$method failed for runtime ${provider.id}');
       }
     }
   }
