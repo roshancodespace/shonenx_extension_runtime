@@ -193,7 +193,7 @@ class JvmSidecarTransport implements RuntimeTransport {
         _releaseStreamLease(id);
         if (!streamCtrl.isClosed) {
           streamCtrl.addError(
-            RuntimeExecutionException(
+            RuntimeExecutionException.fromRemote(
               msg['error']?.toString() ?? 'Unknown stream error',
             ),
           );
@@ -213,7 +213,7 @@ class JvmSidecarTransport implements RuntimeTransport {
 
     if (msg.containsKey('error') || msg['success'] == false) {
       completer.completeError(
-        RuntimeExecutionException(
+        RuntimeExecutionException.fromRemote(
           msg['error']?.toString() ?? 'Unknown JVM error',
         ),
       );
