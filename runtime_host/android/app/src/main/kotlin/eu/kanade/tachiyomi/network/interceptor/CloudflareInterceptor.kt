@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.network.interceptor
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -59,6 +60,7 @@ class CloudflareInterceptor(
                 (requestCookie?.contains("cf_clearance=") == true)
 
             if (hasClearance) {
+                Log.w(TAG, "Website verification required: host=${request.url.host}, status=${response.code}, existing session rejected")
                 throw IOException("Cloudflare challenge required. Please solve Cloudflare in WebView")
             }
 
@@ -68,7 +70,10 @@ class CloudflareInterceptor(
             resolveWithWebView(request, oldCookie)
             return chain.proceed(request)
         } catch (e: CloudflareBypassException) {
-            throw IOException("Cloudflare bypass failed", e)
+            Log.w(TAG, "Website verification required: host=${request.url.host}, status=${response.code}, verification not confirmed")
+            throw IOException("Cloudflare challenge required. Please solve Cloudflare in WebView", e)
+        } catch (e: IOException) {
+            throw e
         } catch (e: Exception) {
             throw IOException(e)
         }
@@ -194,6 +199,7 @@ class CloudflareInterceptor(
     }
 
     companion object {
+        private const val TAG = "WebsiteVerification"
         private val SERVER_CHECK = arrayOf("cloudflare-nginx", "cloudflare")
         private val COOKIE_NAMES = listOf("cf_clearance")
     }
