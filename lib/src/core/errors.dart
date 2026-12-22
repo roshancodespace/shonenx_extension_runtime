@@ -42,6 +42,38 @@ class RuntimeUnavailableException extends ExtensionException {
 /// Thrown when an extension or runtime call fails during execution.
 class RuntimeExecutionException extends ExtensionException {
   const RuntimeExecutionException(super.message, {super.cause, super.stackTrace});
+
+  /// Classifies explicit verification failures reported by older runtime hosts.
+  factory RuntimeExecutionException.fromRemote(
+    String message, {
+    Object? cause,
+    StackTrace? stackTrace,
+  }) {
+    final normalized = message.toLowerCase();
+    if (normalized.contains('cloudflare challenge required') ||
+        normalized.contains('cloudflare verification failed')) {
+      return WebsiteVerificationRequiredException(
+        message,
+        cause: cause,
+        stackTrace: stackTrace,
+      );
+    }
+    return RuntimeExecutionException(
+      message,
+      cause: cause,
+      stackTrace: stackTrace,
+    );
+  }
+}
+
+/// The website reported that verification is required. This is not a confirmation
+/// that a browser session or a subsequent request will have access.
+class WebsiteVerificationRequiredException extends RuntimeExecutionException {
+  const WebsiteVerificationRequiredException(
+    super.message, {
+    super.cause,
+    super.stackTrace,
+  });
 }
 
 /// Thrown when an operation is cancelled via [CancellationToken].
