@@ -31,13 +31,13 @@ class TachiyomiModelMapper {
 
   static List<dynamic> decodeList(dynamic raw) {
     if (raw is Map && raw['error'] != null) {
-      throw RuntimeExecutionException(raw['error'].toString());
+      throw RuntimeExecutionException.fromRemote(raw['error'].toString());
     }
     if (raw is List) return raw;
     if (raw is String && raw.isNotEmpty) {
       final decoded = jsonDecode(raw);
       if (decoded is Map && decoded['error'] != null) {
-        throw RuntimeExecutionException(decoded['error'].toString());
+        throw RuntimeExecutionException.fromRemote(decoded['error'].toString());
       }
       if (decoded is List) return decoded;
     }
@@ -47,7 +47,7 @@ class TachiyomiModelMapper {
   static void _throwIfErrorMap(Map<String, dynamic> map) {
     final err = map['error'];
     if (err != null && err.toString().trim().isNotEmpty) {
-      throw RuntimeExecutionException(err.toString());
+      throw RuntimeExecutionException.fromRemote(err.toString());
     }
   }
 
