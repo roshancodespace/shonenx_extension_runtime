@@ -26,7 +26,7 @@ class LnReaderEngine extends JsCatalogEngine {
     final raw = jsonDecode(body);
     if (raw is! List) throw const FormatException('Expected LNReader plugin list');
     return [
-      for (final entry in raw.whereType<Map>())
+      for (final entry in raw.whereType<Map<dynamic, dynamic>>())
         if (entry['id'] is String && entry['name'] is String && entry['url'] is String)
           ExtensionSource(
             id: entry['id'] as String,
@@ -104,7 +104,7 @@ const parsePage = (path, page) => plugin.parsePage(path, page);
 const parseChapter = path => plugin.parseChapter(path);
 ''';
 
-  MediaItem _item(Map raw) => MediaItem(
+  MediaItem _item(Map<dynamic, dynamic> raw) => MediaItem(
     url: raw['path']?.toString() ?? '',
     title: raw['name']?.toString() ?? '',
     coverUrl: raw['cover']?.toString(),
@@ -116,7 +116,7 @@ const parseChapter = path => plugin.parseChapter(path);
 
   MediaPage _page(dynamic raw) {
     if (raw is! List) throw const RuntimeExecutionException('Invalid LNReader novel list');
-    final items = raw.whereType<Map>().map(_item).where((item) => item.url.isNotEmpty).toList();
+    final items = raw.whereType<Map<dynamic, dynamic>>().map(_item).where((item) => item.url.isNotEmpty).toList();
     return MediaPage(items: items, hasNextPage: items.isNotEmpty);
   }
 
@@ -138,15 +138,15 @@ const parseChapter = path => plugin.parseChapter(path);
   Future<MediaDetail> getDetail(MediaItem item, {CancellationToken? cancellationToken}) async {
     final raw = await call('parseNovel', [item.url], cancellationToken: cancellationToken);
     if (raw is! Map) throw const RuntimeExecutionException('Invalid LNReader novel details');
-    final chapters = <Map>[
-      if (raw['chapters'] is List) ...(raw['chapters'] as List).whereType<Map>(),
+    final chapters = <Map<dynamic, dynamic>>[
+      if (raw['chapters'] is List) ...(raw['chapters'] as List).whereType<Map<dynamic, dynamic>>(),
     ];
     final totalPages = int.tryParse('${raw['totalPages']}') ?? 1;
     for (var page = 2; page <= totalPages; page++) {
       cancellationToken?.throwIfCancelled();
       final next = await call('parsePage', [item.url, '$page'], cancellationToken: cancellationToken);
       if (next is Map && next['chapters'] is List) {
-        chapters.addAll((next['chapters'] as List).whereType<Map>());
+        chapters.addAll((next['chapters'] as List).whereType<Map<dynamic, dynamic>>());
       }
     }
     final details = _item(raw);

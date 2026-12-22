@@ -49,7 +49,7 @@ class SoraEngine extends JsCatalogEngine {
       items = decoded.whereType<Map<dynamic, dynamic>>();
     } else if (decoded is Map<dynamic, dynamic>) {
       if (decoded['modules'] is List) {
-        items = (decoded['modules'] as List).whereType<Map>();
+        items = (decoded['modules'] as List).whereType<Map<dynamic, dynamic>>();
       } else if (decoded.containsKey('sourceName')) {
         items = [decoded];
       } else {
@@ -259,7 +259,7 @@ class SoraSession extends JsModuleSession {
     }
     if (raw is Map) {
       final tracks = (raw['subtitles'] is List ? raw['subtitles'] as List : const [])
-          .whereType<Map>()
+          .whereType<Map<dynamic, dynamic>>()
           .map((track) => MediaTrack(
             url: (track['url'] ?? track['file'] ?? '').toString(),
             label: (track['label'] ?? track['language'] ?? 'Subtitle').toString(),
