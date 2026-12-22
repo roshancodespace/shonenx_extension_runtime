@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:convert';
 
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:html/dom.dart' as dom;
@@ -24,7 +25,11 @@ class LnReaderHtmlBridge {
   }
 
   dynamic handle(dynamic raw) {
-    final args = raw as List;
+    final decoded = raw is String ? jsonDecode(raw) : raw;
+    if (decoded is! List || decoded.isEmpty) {
+      throw const FormatException('Invalid LNReader HTML bridge message');
+    }
+    final args = decoded;
     switch (args[0]) {
       case 'load':
         return _id(html.parse(args[1].toString()));
