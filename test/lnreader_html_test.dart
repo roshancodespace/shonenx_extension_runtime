@@ -1,7 +1,18 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shonenx_extension_runtime/src/runtime/js/lnreader_html.dart';
 
 void main() {
+  test('LNReader HTML bridge accepts JSON messages from QuickJS', () {
+    final bridge = LnReaderHtmlBridge();
+    final root = bridge.handle(jsonEncode(['load', '<p>Text</p>']));
+    final paragraph =
+        (bridge.handle(jsonEncode(['select', root, 'p'])) as List).single;
+    expect(bridge.handle(jsonEncode(['text', paragraph])), 'Text');
+    expect(() => bridge.handle('{}'), throwsFormatException);
+  });
+
   test('LNReader HTML bridge selects, reads and removes elements', () {
     final bridge = LnReaderHtmlBridge();
     final root = bridge.handle([
