@@ -68,7 +68,7 @@ class AndroidHostTransport implements RuntimeTransport {
           })
           .timeout(timeout);
     } on PlatformException catch (e, st) {
-      throw RuntimeExecutionException(
+      throw RuntimeExecutionException.fromRemote(
         e.message ?? 'Android runtime call "$method" failed',
         cause: e,
         stackTrace: st,
