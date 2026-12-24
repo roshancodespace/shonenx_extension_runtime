@@ -12,8 +12,8 @@ import '../../runtime/contracts/runtime_provider.dart';
 import '../../services/repository_store.dart';
 import '../../services/version_comparator.dart';
 
-/// Shared lifecycle for installed JavaScript modules with JSON catalogs.
-abstract class JsCatalogEngine extends ExtensionEngine {
+/// Shared lifecycle for extensions with JSON catalogs.
+abstract class CatalogEngine extends ExtensionEngine {
   EngineContext? _context;
   RepositoryStore? _repoStore;
   Directory? _extDir;
@@ -21,13 +21,14 @@ abstract class JsCatalogEngine extends ExtensionEngine {
   @override
   Set<HostPlatform> get supportedPlatforms => HostPlatform.values.toSet();
 
-  @override
-  String? get requiredRuntimeId => 'quickjs';
+  EngineContext get context => _ctx;
 
   EngineContext get _ctx {
     final c = _context;
     if (c == null) {
-      throw FrameworkLifecycleException('$displayName engine is not initialized');
+      throw FrameworkLifecycleException(
+        '$displayName engine is not initialized',
+      );
     }
     return c;
   }
@@ -100,7 +101,10 @@ abstract class JsCatalogEngine extends ExtensionEngine {
         if (res.statusCode != 200) continue;
         all.addAll(parseCatalog(res.body, repo.url));
       } catch (e) {
-        _ctx.logger.warning(id, 'Failed to fetch $displayName repo ${repo.url}: $e');
+        _ctx.logger.warning(
+          id,
+          'Failed to fetch $displayName repo ${repo.url}: $e',
+        );
       }
     }
 
@@ -109,9 +113,6 @@ abstract class JsCatalogEngine extends ExtensionEngine {
   }
 
   List<ExtensionSource> parseCatalog(String body, String repoUrl);
-
-  String _safeFileName(String id) =>
-      id.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
 
   @override
   Future<List<ExtensionSource>> fetchInstalled({MediaType? mediaType}) async {
@@ -124,7 +125,8 @@ abstract class JsCatalogEngine extends ExtensionEngine {
         return s.copyWith(
           isInstalled: true,
           latestVersion: latest?.version,
-          hasUpdate: latest != null && isNewerVersion(latest.version, s.version),
+          hasUpdate:
+              latest != null && isNewerVersion(latest.version, s.version),
         );
       }).toList(),
       mediaType,
@@ -136,7 +138,70 @@ abstract class JsCatalogEngine extends ExtensionEngine {
     ExtensionSource source, {
     void Function(double progress)? onProgress,
   }) async {
-    final scriptUrl = source.packageUrl ?? source.metadata['scriptUrl']?.toString();
+    final metadata = await installArtifact(source);
+    onProgress?.call(1.0);
+
+    final installed = await _repoStore!.loadCachedCatalog('installed');
+    final updated = [
+      ...installed.where((s) => s.id != source.id),
+      source.copyWith(isInstalled: true, metadata: metadata),
+    ];
+    await _repoStore!.saveCachedCatalog(updated, 'installed');
+  }
+
+  @override
+  Future<void> uninstall(ExtensionSource source) async {
+    await uninstallArtifact(source);
+    final installed = await _repoStore!.loadCachedCatalog('installed');
+    await _repoStore!.saveCachedCatalog(
+      installed.where((s) => s.id != source.id).toList(),
+      'installed',
+    );
+  }
+
+  @override
+  Future<int> uninstallAll() async {
+    final store = _repoStore;
+    if (store == null) return 0;
+    var removed = (await store.loadCachedCatalog('installed')).length;
+    await store.clearCachedCatalog('installed');
+    await store.clearCachedCatalog();
+
+    final files = await uninstallArtifacts();
+    if (removed == 0) removed = files;
+    return removed;
+  }
+
+  Future<Map<String, dynamic>> installArtifact(ExtensionSource source) async =>
+      source.metadata;
+
+  Future<void> uninstallArtifact(ExtensionSource source) async {}
+
+  Future<int> uninstallArtifacts() async => 0;
+
+  @override
+  Future<void> dispose() async {}
+
+  List<ExtensionSource> _filterByMediaType(
+    List<ExtensionSource> list,
+    MediaType? mediaType,
+  ) {
+    if (mediaType == null) return list;
+    return list.where((s) => s.mediaType == mediaType).toList();
+  }
+}
+
+abstract class JsCatalogEngine extends CatalogEngine {
+  @override
+  String? get requiredRuntimeId => 'quickjs';
+
+  String _safeFileName(String id) =>
+      id.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+
+  @override
+  Future<Map<String, dynamic>> installArtifact(ExtensionSource source) async {
+    final scriptUrl =
+        source.packageUrl ?? source.metadata['scriptUrl']?.toString();
     var code = source.metadata['sourceCode']?.toString() ?? '';
 
     if (code.isEmpty) {
@@ -156,43 +221,22 @@ abstract class JsCatalogEngine extends ExtensionEngine {
 
     final file = File(p.join(_extDir!.path, '${_safeFileName(source.id)}.js'));
     await file.writeAsString(code);
-    onProgress?.call(1.0);
-
-    final installed = await _repoStore!.loadCachedCatalog('installed');
-    final updated = [
-      ...installed.where((s) => s.id != source.id),
-      source.copyWith(
-        isInstalled: true,
-        metadata: {...source.metadata, 'scriptPath': file.path},
-      ),
-    ];
-    await _repoStore!.saveCachedCatalog(updated, 'installed');
+    return {...source.metadata, 'scriptPath': file.path};
   }
 
   @override
-  Future<void> uninstall(ExtensionSource source) async {
+  Future<void> uninstallArtifact(ExtensionSource source) async {
     final file = File(p.join(_extDir!.path, '${_safeFileName(source.id)}.js'));
     if (await file.exists()) {
       await file.delete();
     }
-    final installed = await _repoStore!.loadCachedCatalog('installed');
-    await _repoStore!.saveCachedCatalog(
-      installed.where((s) => s.id != source.id).toList(),
-      'installed',
-    );
   }
 
   @override
-  Future<int> uninstallAll() async {
-    final store = _repoStore;
-    if (store == null) return 0;
-    var removed = (await store.loadCachedCatalog('installed')).length;
-    await store.clearCachedCatalog('installed');
-    await store.clearCachedCatalog();
-
+  Future<int> uninstallArtifacts() async {
+    var files = 0;
     final dir = _extDir;
     if (dir != null && await dir.exists()) {
-      var files = 0;
       await for (final entity in dir.list(followLinks: false)) {
         if (entity is File && entity.path.endsWith('.js')) {
           try {
@@ -203,28 +247,22 @@ abstract class JsCatalogEngine extends ExtensionEngine {
           }
         }
       }
-      if (removed == 0) removed = files;
     }
-    return removed;
+    return files;
   }
 
   @override
   ExtensionSession openSession(ExtensionSource source) => createSession(
-        source, _ctx, File(p.join(_extDir!.path, '${_safeFileName(source.id)}.js')),
-      );
+    source,
+    _ctx,
+    File(p.join(_extDir!.path, '${_safeFileName(source.id)}.js')),
+  );
 
-  ExtensionSession createSession(ExtensionSource source, EngineContext context, File scriptFile);
-
-  @override
-  Future<void> dispose() async {}
-
-  List<ExtensionSource> _filterByMediaType(
-    List<ExtensionSource> list,
-    MediaType? mediaType,
-  ) {
-    if (mediaType == null) return list;
-    return list.where((s) => s.mediaType == mediaType).toList();
-  }
+  ExtensionSession createSession(
+    ExtensionSource source,
+    EngineContext context,
+    File scriptFile,
+  );
 }
 
 /// Loads a JavaScript module into the current runtime and invokes its exports.
@@ -239,8 +277,8 @@ abstract class JsModuleSession extends ExtensionSession {
     required this.source,
     required EngineContext context,
     required File scriptFile,
-  })  : _context = context,
-        _scriptFile = scriptFile;
+  }) : _context = context,
+       _scriptFile = scriptFile;
 
   String get _moduleName => source.uniqueKey;
 
@@ -269,11 +307,11 @@ abstract class JsModuleSession extends ExtensionSession {
     CancellationToken? cancellationToken,
   }) async {
     final transport = await _ensureLoaded();
-    return transport.invoke(
-      'callMethod',
-      {'moduleName': _moduleName, 'fn': fn, 'params': params},
-      cancellationToken: cancellationToken,
-    );
+    return transport.invoke('callMethod', {
+      'moduleName': _moduleName,
+      'fn': fn,
+      'params': params,
+    }, cancellationToken: cancellationToken);
   }
 
   String adaptCode(String code) => code;
