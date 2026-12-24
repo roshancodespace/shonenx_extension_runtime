@@ -16,7 +16,7 @@ class LnReaderEngine extends JsCatalogEngine {
   String get id => 'lnreader';
 
   @override
-  String get displayName => 'LNReader (experimental)';
+  String get displayName => 'LNReader';
 
   @override
   Set<MediaType> get supportedMediaTypes => const {MediaType.novel};

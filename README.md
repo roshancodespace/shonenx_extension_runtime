@@ -10,7 +10,7 @@ Designed to be independent of app code, `shonenx_extension_runtime` provides eng
 - **Kotatsu** (Manga)
 - **CloudStream** (Video)
 - **Sora / JS** (QuickJS runtime)
-- **LNReader** (Experimental: CommonJS novel plugins with basic fetch and metadata helpers)
+- **LNReader** (CommonJS novel plugins with basic fetch and metadata helpers)
 - **Addons** (`AddonManager`, including `TorrServerAddon`)
 
 ## Installation
@@ -30,7 +30,7 @@ Initialize with `ExtensionFramework.initialize()` to register the standard engin
 
 Use `engine.sourceCategories` to present Video, Manga and Novel categories. `engine.mediaTypesForCategory(MediaType.video)` returns the accepted underlying types for a video repository; persisted source IDs and anime metadata are unchanged.
 
-### LNReader (experimental)
+### LNReader
 
 Add the published LNReader `plugins.min.json` repository as a Novel repository. The runtime maps the CommonJS plugin contract for search, popular/latest, details and chapter text. Common Cheerio DOM queries and mutation are supported through the Dart HTML parser. Complex Cheerio-specific selectors and plugins requiring htmlparser2, persistent plugin storage, WebView, protobuf or crypto helpers are not supported yet. Unsupported imports report the missing library rather than returning empty results.
 
@@ -43,3 +43,7 @@ See `docs/` for setup, runtime provisioning, API reference, and custom engine gu
 ## Credits
 
 Special thanks to **[AnymeXExtensionRuntimeBridge](https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge)** by RyanYuuki for inspiration and reference.
+
+### Stremio and Nuvio
+
+Add an HTTP(S) addon manifest (or a Stremio install URL) under Stremio, or a Nuvio repository manifest under Nuvio. Both expose video sources; Nuvio uses QuickJS and Cinemeta for discovery. Direct HTTP(S) and magnet streams, request headers and embedded subtitle lists are supported. Nuvio plugins requiring numeric TMDB IDs can use a TMDB API key in source settings. Additional Node libraries (such as crypto-js) are not supported yet.

@@ -19,6 +19,8 @@ export 'src/engines/kotatsu/kotatsu_engine.dart';
 export 'src/engines/lnreader/lnreader_engine.dart';
 export 'src/engines/mihon/mihon_engine.dart';
 export 'src/engines/sora/sora_engine.dart';
+export 'src/engines/stremio/stremio_engine.dart' show StremioEngine, normalizeAddonManifestUri;
+export 'src/engines/nuvio/nuvio_engine.dart' show NuvioEngine;
 export 'src/models/extension_source.dart';
 export 'src/models/media_models.dart';
 export 'src/models/media_type.dart';
