@@ -927,34 +927,62 @@ object RuntimeBridge {
     }
 
     fun csUnloadPlugin(apiName: String): Boolean {
-        if (apiName.isBlank()) return false
-        
-        val provider = APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) }
-        val internalName = provider?.sourcePlugin ?: csMetadataRegistry[apiName]?.mainUrl ?: apiName
-        
-        Log.i(TAG, "Attempting to unload plugin: $apiName (Internal Path/ID: $internalName)")
+        val trimmed = apiName.trim()
+        if (trimmed.isEmpty()) return false
 
-        val removedCount = APIHolder.apis.count { 
-            it.name.equals(apiName, ignoreCase = true) || 
-            (it.sourcePlugin != null && it.sourcePlugin!!.endsWith(internalName, ignoreCase = true)) 
+        val normalizedName = if (trimmed.startsWith("cs_", ignoreCase = true)) {
+            trimmed.substring(3).trim()
+        } else {
+            trimmed
+        }
+        fun matchesName(candidate: String): Boolean =
+            candidate.equals(trimmed, ignoreCase = true) ||
+                candidate.equals(normalizedName, ignoreCase = true)
+
+        val apiMatch = synchronized(APIHolder.apis) {
+            APIHolder.apis.find { matchesName(it.name) }
+        }
+        val metaPath = csMetadataRegistry.entries.firstOrNull { (key, meta) ->
+            matchesName(key) || matchesName(meta.name) || matchesName(meta.id)
+        }?.value?.sourcePlugin?.takeIf { it.isNotBlank() }
+        val registryPath = csPathRegistry.entries.firstOrNull { (key, _) ->
+            matchesName(key)
+        }?.value?.takeIf { it.isNotBlank() }
+
+        val pluginPath = apiMatch?.sourcePlugin?.takeIf { it.isNotBlank() }
+            ?: metaPath
+            ?: registryPath
+            ?: trimmed
+        val fileName = pluginPath.substringAfterLast("/").substringAfterLast("\\")
+
+        fun matchesPath(path: String?): Boolean {
+            if (path.isNullOrBlank()) return false
+            return path.equals(pluginPath, ignoreCase = true) ||
+                path.endsWith(pluginPath, ignoreCase = true) ||
+                (fileName.length > 3 && path.endsWith(fileName, ignoreCase = true))
         }
 
-        APIHolder.apis.removeIf { 
-            it.name.equals(apiName, ignoreCase = true) || 
-            (it.sourcePlugin != null && it.sourcePlugin!!.endsWith(internalName, ignoreCase = true)) 
+        Log.i(TAG, "Attempting to unload plugin: $trimmed (path: $pluginPath)")
+
+        var removedCount = 0
+        synchronized(APIHolder.apis) {
+            val before = APIHolder.apis.size
+            APIHolder.apis.removeIf { matchesName(it.name) || matchesPath(it.sourcePlugin) }
+            removedCount = before - APIHolder.apis.size
+        }
+        synchronized(APIHolder.allProviders) {
+            APIHolder.allProviders.removeIf { matchesName(it.name) || matchesPath(it.sourcePlugin) }
         }
 
-        csMetadataRegistry.remove(apiName)
-        
-        val fileName = internalName.substringAfterLast("/")
-        if (fileName.length > 3) {
-            val extraRemoved = APIHolder.apis.count { it.sourcePlugin?.endsWith(fileName, ignoreCase = true) == true }
-            APIHolder.apis.removeIf { it.sourcePlugin?.endsWith(fileName, ignoreCase = true) == true }
-            Log.d(TAG, "Extra removal check for '$fileName' hit $extraRemoved providers")
+        csMetadataRegistry.entries.removeIf { (key, meta) ->
+            matchesName(key) || matchesName(meta.name) || matchesName(meta.id) || matchesPath(meta.sourcePlugin)
+        }
+        csPathRegistry.entries.removeIf { (key, path) ->
+            matchesName(key) || matchesPath(path)
         }
 
-        PluginManager.unloadPlugin(internalName)
-        Log.i(TAG, "Unloaded $removedCount providers for plugin: $apiName")
+        PluginManager.unloadPlugin(pluginPath)
+        Log.i(TAG, "Unloaded $removedCount providers for plugin: $trimmed")
         return true
     }
 

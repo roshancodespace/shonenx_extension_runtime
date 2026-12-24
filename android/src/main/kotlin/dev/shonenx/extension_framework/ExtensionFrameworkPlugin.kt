@@ -292,19 +292,79 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
             "csLoadPlugin" -> call("csLoadPlugin", ctx, str("path"))
             "csGetInstalledPlugins" -> {
                 val folderPath = str("folderPath")
+                val existingPaths = mutableSetOf<String>()
+                val existingFileNames = mutableSetOf<String>()
                 if (folderPath.isNotBlank()) {
                     val dir = File(folderPath)
                     if (dir.isDirectory) {
                         dir.listFiles { f ->
                             f.isFile && (f.extension.equals("cs3", ignoreCase = true) || f.extension.equals("jar", ignoreCase = true))
                         }?.forEach { file ->
+                            existingPaths.add(file.absolutePath)
+                            existingFileNames.add(file.name.lowercase())
                             runCatching { call("csLoadPlugin", ctx, file.absolutePath) }
                         }
                     }
                 }
-                call("csGetRegisteredProviders")
+                val providers = call("csGetRegisteredProviders") as? List<*> ?: return emptyList<Any>()
+                providers.filter { entry ->
+                    val map = entry as? Map<*, *> ?: return@filter false
+                    val pluginPath = map["plugin"]?.toString()?.trim().orEmpty()
+                    if (pluginPath.isEmpty()) return@filter true
+                    val pluginFileName = pluginPath.substringAfterLast('/').substringAfterLast('\\').lowercase()
+                    pluginPath in existingPaths ||
+                        pluginFileName in existingFileNames ||
+                        File(pluginPath).exists()
+                }
             }
-            "csUnloadPlugin" -> call("csUnloadPlugin", str("apiName"))
+            "csUnloadPlugin" -> {
+                val apiName = str("apiName").trim()
+                val jarName = str("jarName").trim()
+                val normalizedApiName = if (apiName.startsWith("cs_", ignoreCase = true)) {
+                    apiName.substring(3).trim()
+                } else {
+                    apiName
+                }
+                val namesToUnload = linkedSetOf<String>()
+                val providers = runCatching { call("csGetRegisteredProviders") as? List<*> }.getOrNull().orEmpty()
+                for (entry in providers) {
+                    val map = entry as? Map<*, *> ?: continue
+                    val id = map["id"]?.toString()?.trim().orEmpty()
+                    val name = map["name"]?.toString()?.trim().orEmpty()
+                    val internalName = map["internalName"]?.toString()?.trim().orEmpty()
+                    val pluginPath = map["plugin"]?.toString()?.trim().orEmpty()
+                    val pluginBaseName = pluginPath
+                        .substringAfterLast('/')
+                        .substringAfterLast('\\')
+                        .substringBeforeLast('.')
+
+                    val matchesApi = apiName.isNotEmpty() && (
+                        id.equals(apiName, ignoreCase = true) ||
+                            id.equals(normalizedApiName, ignoreCase = true) ||
+                            name.equals(apiName, ignoreCase = true) ||
+                            name.equals(normalizedApiName, ignoreCase = true)
+                        )
+                    val matchesJar = jarName.isNotEmpty() && (
+                        pluginBaseName.equals(jarName, ignoreCase = true) ||
+                            internalName.equals(jarName, ignoreCase = true)
+                        )
+
+                    if (matchesApi || matchesJar) {
+                        if (id.isNotEmpty()) namesToUnload.add(id)
+                        if (name.isNotEmpty()) namesToUnload.add(name)
+                    }
+                }
+                if (namesToUnload.isEmpty() && apiName.isNotEmpty()) {
+                    namesToUnload.add(apiName)
+                }
+                var unloaded = false
+                for (name in namesToUnload) {
+                    if (runCatching { call("csUnloadPlugin", name) as? Boolean ?: false }.getOrDefault(false)) {
+                        unloaded = true
+                    }
+                }
+                unloaded
+            }
             "csGetPopular", "csGetLatestUpdates" -> mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
             "csSearch" -> call("csSearch", ctx, str("query"), args["apiName"]?.toString(), int("page", 1), args)
             "csGetDetail" -> call("csGetDetail", ctx, str("apiName"), str("url"), args)
