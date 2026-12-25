@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:shonenx_extension_runtime/src/core/cancellation.dart';
 import 'package:shonenx_extension_runtime/src/core/errors.dart';
 import 'package:shonenx_extension_runtime/src/core/logging.dart';
+import 'package:shonenx_extension_runtime/src/runtime/js/crypto_js_bundle.dart';
 import 'package:shonenx_extension_runtime/src/runtime/js/html_dom_bridge.dart';
 import 'package:shonenx_extension_runtime/src/runtime/js/js_crypto_bridge.dart';
 import 'package:shonenx_extension_runtime/src/runtime/js/js_fetch_bridge.dart';
@@ -189,33 +190,74 @@ void main() {
     await pool.dispose();
   });
 
-  test('nuvioPolyfillScript executes cleanly and exposes expected globals', () async {
+  test('nuvioPolyfillScript and cryptoJsBundle execute cleanly in isolated VM', () async {
+    final polyB64 = base64Encode(utf8.encode(nuvioPolyfillScript));
+    final cryptoB64 = base64Encode(utf8.encode(cryptoJsBundle));
     final harness = '''
-const __logs = [];
-function sendMessage(channel, payload) {
-  if (channel === 'jsLog') { __logs.push(JSON.parse(payload)); return; }
-  if (channel === 'jsCrypto') {
-    const [op, a] = JSON.parse(payload);
-    if (op === 'randomHex') return 'ab'.repeat(a);
-    return '00'.repeat(32);
+const vm = require('vm');
+const logs = [];
+const ctx = vm.createContext({
+  sendMessage(channel, payload) {
+    if (channel === 'jsLog') { logs.push(JSON.parse(payload)); return; }
+    if (channel === 'jsCrypto') {
+      const [op, a] = JSON.parse(payload);
+      if (op === 'randomHex') return '0123456789abcdef'.repeat(Math.ceil(a / 8)).slice(0, a * 2);
+      return '00'.repeat(32);
+    }
+    if (channel === 'jsTimer') return Promise.resolve();
+    return Promise.resolve({ ok: true, status: 200, url: 'https://x.test', headers: { 'content-type': 'application/json' }, body: '{"ok":true}', bodyBase64: 'e30=' });
   }
-  if (channel === 'jsTimer') return Promise.resolve();
-  return Promise.resolve({ ok: true, status: 200, url: 'https://x.test', headers: { 'content-type': 'application/json' }, body: '{"ok":true}', bodyBase64: 'e30=' });
-}
-$nuvioPolyfillScript
-(async () => {
+});
+vm.runInContext(Buffer.from('$polyB64', 'base64').toString('utf8'), ctx);
+vm.runInContext(Buffer.from('$cryptoB64', 'base64').toString('utf8'), ctx);
+vm.runInContext('globalThis.fetch = globalThis.__nuvioFetch;', ctx);
+vm.runInContext(`(async () => {
   const u = new URL('/path?a=1', 'https://example.org/base');
   const encoded = new TextEncoder().encode('hi');
   const decoded = new TextDecoder().decode(encoded);
-  const res = await globalThis.__nuvioFetch('https://example.org/api');
+  const b1 = Buffer.from('hello', 'utf8');
+  const b2 = Buffer.from(b1.toString('base64'), 'base64');
+  const bConcat = Buffer.concat([Buffer.from('ab'), Buffer.from('cd')]);
+  const key = CryptoJS.enc.Utf8.parse('1234567890123456');
+  const iv = CryptoJS.enc.Utf8.parse('abcdef0123456789');
+  const cbcEnc = CryptoJS.AES.encrypt('secret payload', key, { iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7 });
+  const cbcDec = CryptoJS.AES.decrypt(cbcEnc, key, { iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7 }).toString(CryptoJS.enc.Utf8);
+  const ecbEnc = CryptoJS.AES.encrypt('0123456789abcdef', key, { mode: CryptoJS.mode.ECB, padding: CryptoJS.pad.NoPadding });
+  const ecbDec = CryptoJS.AES.decrypt(ecbEnc, key, { mode: CryptoJS.mode.ECB, padding: CryptoJS.pad.NoPadding }).toString(CryptoJS.enc.Latin1);
+  const hmacMd5 = CryptoJS.HmacMD5('message', 'secret').toString();
+  const randHex = CryptoJS.lib.WordArray.random(16).toString();
+  const waU8 = CryptoJS.lib.WordArray.create(new Uint8Array([0x68, 0x69])).toString(CryptoJS.enc.Utf8);
+  const res = await globalThis.fetch('https://example.org/api');
   const json = await res.json();
   const uuid = crypto.randomUUID();
   const hash = CryptoJS.SHA256('abc').toString();
   console.info('ok');
   let wasmErr = '';
   try { await WebAssembly.instantiate(new Uint8Array(0)); } catch (e) { wasmErr = e.message; }
-  process.stdout.write(JSON.stringify({ href: u.href, a: u.searchParams.get('a'), decoded, json, uuidLen: uuid.length, hashLen: hash.length, wasmErr, logCount: __logs.length }));
-})();
+  return {
+    href: u.href,
+    a: u.searchParams.get('a'),
+    decoded,
+    bufB64: b2.toString('utf8'),
+    bufHex: Buffer.from('hi').toString('hex'),
+    bufConcat: bConcat.toString('utf8'),
+    isBuf: Buffer.isBuffer(b1),
+    cbcDec,
+    ecbDec,
+    hmacMd5,
+    randLen: randHex.length,
+    waU8,
+    json,
+    uuidLen: uuid.length,
+    hash,
+    wasmErr,
+  };
+})()`, ctx).then(out => {
+  process.stdout.write(JSON.stringify({ ...out, logCount: logs.length }));
+}, err => {
+  console.error(err);
+  process.exit(1);
+});
 ''';
     final result = await Process.run('node', ['-e', harness]);
     expect(result.exitCode, 0, reason: result.stderr.toString());
@@ -224,9 +266,22 @@ $nuvioPolyfillScript
     expect(parsed['href'], 'https://example.org/path?a=1');
     expect(parsed['a'], '1');
     expect(parsed['decoded'], 'hi');
+    expect(parsed['bufB64'], 'hello');
+    expect(parsed['bufHex'], '6869');
+    expect(parsed['bufConcat'], 'abcd');
+    expect(parsed['isBuf'], isTrue);
+    expect(parsed['cbcDec'], 'secret payload');
+    expect(parsed['ecbDec'], '0123456789abcdef');
+    expect(parsed['hmacMd5'], '7e0d0767775312154ba16fd3af9771a2');
+    expect(parsed['randLen'], 32);
+    expect(parsed['waU8'], 'hi');
     expect(parsed['json'], {'ok': true});
     expect(parsed['uuidLen'], 36);
-    expect(parsed['hashLen'], 64);
+    expect(
+      parsed['hash'],
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
     expect(parsed['wasmErr'], contains('WebAssembly is not supported'));
+    expect(parsed['logCount'], 1);
   });
 }

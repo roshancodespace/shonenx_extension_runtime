@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shonenx_extension_runtime/shonenx_extension_runtime.dart';
-import 'package:shonenx_extension_runtime/src/engines/stremio/stremio_engine.dart';
 
 void main() {
   test('normalizeAddonManifestUri rejects unsupported transports', () {
