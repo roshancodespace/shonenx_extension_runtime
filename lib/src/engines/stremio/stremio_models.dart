@@ -314,9 +314,14 @@ class StremioManifest {
       }
     }
 
+    final searchableTypes = {
+      for (final c in catalogs)
+        if (c.extras.any((e) => e.name == 'search')) c.type.toLowerCase(),
+    }.toList();
+
     return SourceCapabilities(
       catalog: catalogs.isNotEmpty || hasResource('catalog'),
-      search: catalogs.any((c) => c.extras.any((e) => e.name == 'search')),
+      search: searchableTypes.isNotEmpty,
       metadata: hasResource('meta'),
       streams: hasResource('stream'),
       subtitles: hasResource('subtitles'),
@@ -329,6 +334,7 @@ class StremioManifest {
       p2p: behaviorHints.p2p,
       adult: behaviorHints.adult,
       supportedTypes: allDeclaredTypes,
+      searchableTypes: searchableTypes,
       resourceTypes: resourceTypes,
       resourceIdPrefixes: resourcePrefixes,
     );

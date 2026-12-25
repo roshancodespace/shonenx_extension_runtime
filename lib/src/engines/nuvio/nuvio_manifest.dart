@@ -42,6 +42,16 @@ Uri normalizeNuvioManifestUri(String value) {
     raw = 'https://${raw.substring('stremio://'.length)}';
   }
   if (!raw.contains('://')) raw = 'https://$raw';
+  if (raw.startsWith('https://github.com/') &&
+      (raw.contains('/blob/') || raw.contains('/tree/'))) {
+    raw = raw
+        .replaceFirst(
+          'https://github.com/',
+          'https://raw.githubusercontent.com/',
+        )
+        .replaceFirst('/blob/', '/')
+        .replaceFirst('/tree/', '/');
+  }
   final uri = Uri.parse(raw);
   if (!{'http', 'https'}.contains(uri.scheme) || uri.host.isEmpty) {
     throw const FormatException('Expected an HTTP Nuvio manifest URL');

@@ -74,12 +74,37 @@ class StremioEngine extends CatalogEngine {
     String url, {
     String? name,
     Set<MediaType>? mediaTypes,
-  }) =>
-      super.addRepository(
-        normalizeAddonManifestUri(url).toString(),
-        name: name,
-        mediaTypes: mediaTypes,
-      );
+  }) async {
+    final normalized = normalizeAddonManifestUri(url).toString();
+    final parsed = await validateRepository(normalized);
+    return super.addRepository(
+      normalized,
+      name: name ?? parsed.first.name,
+      mediaTypes: mediaTypes,
+    );
+  }
+
+  /// Validates [newManifestUrl], installs the updated addon, and removes the
+  /// previous repository URL if it changed so no duplicate entry remains.
+  Future<ExtensionSource> replaceConfiguration(
+    ExtensionSource current,
+    String newManifestUrl,
+  ) async {
+    final normalized = normalizeAddonManifestUri(newManifestUrl).toString();
+    final parsed = await validateRepository(normalized);
+    final updated = parsed.first;
+    await super.addRepository(
+      normalized,
+      name: updated.name,
+      mediaTypes: {current.mediaType},
+    );
+    await install(updated);
+    final oldUrl = current.repoUrl?.trim();
+    if (oldUrl != null && oldUrl.isNotEmpty && oldUrl != normalized) {
+      await removeRepository(oldUrl);
+    }
+    return updated;
+  }
 
   @override
   List<ExtensionSource> parseCatalog(String body, String repoUrl) {

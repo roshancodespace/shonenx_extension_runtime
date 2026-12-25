@@ -44,6 +44,26 @@ abstract class CatalogEngine extends ExtensionEngine {
   Future<List<ExtensionRepository>> getRepositories() =>
       _repoStore!.loadRepositories();
 
+  /// Fetches and parses [url] via [parseCatalog] so callers get real HTTP and
+  /// format errors before persisting a repository.
+  Future<List<ExtensionSource>> validateRepository(String url) async {
+    final trimmed = url.trim();
+    final uri = Uri.parse(trimmed);
+    final res = await _ctx.httpClient
+        .get(uri)
+        .timeout(const Duration(seconds: 25));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw RuntimeExecutionException(
+        'Failed to fetch $displayName manifest (HTTP ${res.statusCode})',
+      );
+    }
+    final parsed = parseCatalog(res.body, trimmed);
+    if (parsed.isEmpty) {
+      throw FormatException('No compatible $displayName entries found at $trimmed');
+    }
+    return parsed;
+  }
+
   @override
   Future<ExtensionRepository> addRepository(
     String url, {

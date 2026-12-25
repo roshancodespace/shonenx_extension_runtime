@@ -233,4 +233,30 @@ void main() {
       await dir.delete(recursive: true);
     }
   });
+
+  test('normalizeNuvioManifestUri converts GitHub blob/tree URLs to raw', () {
+    expect(
+      normalizeNuvioManifestUri(
+        'https://github.com/user/repo/blob/main/manifest.json',
+      ).toString(),
+      'https://raw.githubusercontent.com/user/repo/main/manifest.json',
+    );
+    expect(
+      normalizeNuvioManifestUri(
+        'https://github.com/user/repo/tree/main',
+      ).toString(),
+      'https://raw.githubusercontent.com/user/repo/main/manifest.json',
+    );
+  });
+
+  test('parseNuvioStreams unwraps streams object and resolves protocol-relative URLs', () {
+    final parsed = parseNuvioStreams({
+      'streams': [
+        {'url': '//cdn.example/video.m3u8', 'quality': '1080p'},
+      ],
+    });
+    expect(parsed, hasLength(1));
+    expect(parsed.single.url, 'https://cdn.example/video.m3u8');
+    expect(parsed.single.kind, StreamKind.hls);
+  });
 }
