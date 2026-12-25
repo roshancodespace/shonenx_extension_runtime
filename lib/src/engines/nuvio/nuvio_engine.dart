@@ -106,7 +106,7 @@ class NuvioSession extends JsModuleSession {
   @override
   String adaptCode(String code) =>
       '''
-const plugin = (() => {
+const __nuvioEntry = (() => {
   let SCRAPER_SETTINGS = {};
   let TMDB_API_KEY = '';
   const module = {exports: {}};
@@ -117,17 +117,21 @@ const plugin = (() => {
     if (name === 'node-fetch' || name === 'cross-fetch') return fetch;
     throw new Error('Nuvio host library not implemented: ' + name);
   };
-  $code
-  const plugin = module.exports.default || module.exports;
+  let __nuvioGetStreams;
+  (() => {
+$code
+    if (typeof getStreams === 'function') __nuvioGetStreams = getStreams;
+  })();
+  const __nuvioPlugin = module.exports.default || module.exports;
   return (id, type, season, episode, settings, apiKey) => {
     SCRAPER_SETTINGS = settings;
     TMDB_API_KEY = apiKey;
-    const resolve = plugin.getStreams || (typeof getStreams === 'function' ? getStreams : null);
+    const resolve = (__nuvioPlugin && __nuvioPlugin.getStreams) || __nuvioGetStreams;
     if (typeof resolve !== 'function') throw new Error('Missing Nuvio getStreams export');
     return resolve(id, type, season, episode);
   };
 })();
-const extractStreamUrl = (...args) => plugin(...args);
+const extractStreamUrl = (...args) => __nuvioEntry(...args);
 ''';
 
   @override
