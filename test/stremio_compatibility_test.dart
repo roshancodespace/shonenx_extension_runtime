@@ -405,4 +405,90 @@ void main() {
       await dir.delete(recursive: true);
     }
   });
+
+  test('live tv meta without videos yields a playable episode and fetches stream', () async {
+    final dir = await Directory.systemTemp.createTemp();
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/manifest.json')) {
+        return http.Response(
+          jsonEncode({
+            'id': 'com.live.example',
+            'name': 'Live Addon',
+            'version': '1.0.0',
+            'types': ['tv'],
+            'resources': [
+              {
+                'name': 'stream',
+                'types': ['tv'],
+                'idPrefixes': ['pp-live:'],
+              },
+              {
+                'name': 'meta',
+                'types': ['tv'],
+                'idPrefixes': ['pp-live:'],
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      if (request.url.path.endsWith('/meta/tv/pp-live%3Aespn1.json')) {
+        return http.Response(
+          jsonEncode({
+            'meta': {
+              'id': 'pp-live:espn1',
+              'type': 'tv',
+              'name': 'ESPN+ Live',
+            },
+          }),
+          200,
+        );
+      }
+      if (request.url.path.endsWith('/stream/tv/pp-live%3Aespn1.json')) {
+        return http.Response(
+          jsonEncode({
+            'streams': [
+              {'name': 'Promo', 'externalUrl': 'https://example.org/donate'},
+              {
+                'name': '720p Live',
+                'url': 'https://example.org/live/index.m3u8',
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      return http.Response('{}', 404);
+    });
+    final framework = await ExtensionFramework.initialize(
+      config: FrameworkConfig(
+        storageDirectory: dir,
+        httpClient: client,
+        registerDefaultRuntimes: false,
+        registerDefaultAddons: false,
+      ),
+    );
+    try {
+      final engine = framework.engines.require('stremio');
+      await engine.addRepository('https://live.example/manifest.json');
+      final source = (await engine.fetchAvailable()).single;
+      await engine.install(source);
+      final session = engine.openSession((await engine.fetchInstalled()).single);
+      final detail = await session.getDetail(
+        const MediaItem(url: 'tv/pp-live%3Aespn1', title: 'ESPN+ Live'),
+      );
+      expect(detail.episodes, hasLength(1));
+      expect(detail.episodes.single.url, 'tv/pp-live%3Aespn1');
+
+      final streams = await session.getVideoList(detail.episodes.single);
+      expect(streams, hasLength(2));
+      expect(streams.first.isPlayableDirectly, isFalse);
+      expect(streams.last.isPlayableDirectly, isTrue);
+      expect(streams.last.kind, StreamKind.hls);
+    } finally {
+      await framework.dispose();
+      client.close();
+      await dir.delete(recursive: true);
+    }
+  });
 }
