@@ -29,11 +29,6 @@ export 'stremio_transport.dart'
         stremioConfigureUrl,
         stremioSourceId;
 
-// Kept as aliases for sibling engines until Nuvio splits its own helpers.
-List<Map<dynamic, dynamic>> objects(dynamic value) => mapList(value);
-List<String> strings(dynamic value) => stringList(value);
-List<VideoStream> parseStreams(dynamic raw) => parseStremioStreams(raw);
-
 /// Pure-Dart engine implementing the official Stremio addon HTTP protocol.
 ///
 /// Never performs implicit requests to third-party metadata addons (such as

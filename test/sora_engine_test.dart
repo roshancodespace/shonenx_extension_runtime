@@ -207,16 +207,32 @@ void main() {
   );
 
   test(
-    'Nuvio installs and passes movie and series IDs to the JS runtime',
+    'Nuvio installs and passes movie and series IDs directly via isolated JS runner',
     () async {
-      final provider = _MockJsProvider();
+      final recordedCalls = <List<dynamic>>[];
+      final nuvio = NuvioEngine(
+        jsRunner: (
+          request, {
+          required httpClient,
+          required logger,
+          cancellationToken,
+        }) async {
+          recordedCalls.add([request.entryFunction, ...request.args]);
+          return [
+            {
+              'name': 'Demo',
+              'quality': '1080p',
+              'url': 'https://cdn.example/video.mp4',
+            },
+          ];
+        },
+      );
       final framework = await ExtensionFramework.initialize(
         config: FrameworkConfig(
           storageDirectory: tempDir,
+          engines: [nuvio],
           registerDefaultRuntimes: false,
           registerDefaultAddons: false,
-          runtimes: [provider],
-          engines: [NuvioEngine()],
           httpClient: MockClient((req) async {
             if (req.url.path.endsWith('manifest.json')) {
               return http.Response(
@@ -234,33 +250,7 @@ void main() {
                 200,
               );
             }
-            if (req.url.path.contains('/catalog/')) {
-              return http.Response(
-                jsonEncode({
-                  'metas': [
-                    {
-                      'id': 'tt1',
-                      'name': 'Demo',
-                      'type': req.url.pathSegments[1],
-                    },
-                  ],
-                }),
-                200,
-              );
-            }
-            return http.Response(
-              jsonEncode({
-                'meta': {
-                  'name': 'Demo',
-                  'moviedb_id': 42,
-                  'videos': [
-                    if (req.url.pathSegments[1] != 'movie')
-                      {'id': 'tt1:2:4', 'season': 2, 'episode': 4},
-                  ],
-                },
-              }),
-              200,
-            );
+            return http.Response('unexpected: ${req.url}', 404);
           }),
         ),
       );
@@ -268,33 +258,28 @@ void main() {
         final engine = framework.engines.require('nuvio');
         await engine.addRepository('https://example.org/plugins');
         final source = (await engine.fetchAvailable()).single;
+        expect(source.capabilities.directById, isTrue);
+        expect(source.capabilities.catalog, isFalse);
         await engine.install(source);
         final session = engine.openSession(
           (await engine.fetchInstalled()).single,
         );
-        final results = await session.search('demo', 1);
-        final series = results.items.singleWhere(
-          (item) => item.url.startsWith('series/'),
+
+        final seriesStreams = await session.getStreamsForIdentity(
+          const MediaIdentity(
+            type: 'series',
+            tmdbId: '42',
+            season: 2,
+            episode: 4,
+          ),
         );
-        final detail = await session.getDetail(series);
-        final streams = await session.getVideoList(detail.episodes.single);
-        expect(provider._transport.lastParams!.take(4), ['42', 'tv', 2, 4]);
-        expect(streams.single.url, 'https://cdn.example/video.mp4');
-        final movie = results.items.singleWhere(
-          (item) => item.url.startsWith('movie/'),
+        expect(seriesStreams.single.url, 'https://cdn.example/video.mp4');
+        expect(recordedCalls.last, ['getStreams', '42', 'tv', 2, 4]);
+
+        await session.getStreamsForIdentity(
+          const MediaIdentity(type: 'movie', tmdbId: '42'),
         );
-        final movieDetail = await session.getDetail(movie);
-        await session.getVideoList(movieDetail.episodes.single);
-        expect(provider._transport.lastParams!.take(4), [
-          '42',
-          'movie',
-          null,
-          null,
-        ]);
-        expect(
-          provider._transport.loadedModules.values.single,
-          contains('module.exports.getStreams'),
-        );
+        expect(recordedCalls.last, ['getStreams', '42', 'movie', null, null]);
       } finally {
         await framework.dispose();
       }
