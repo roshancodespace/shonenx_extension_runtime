@@ -54,6 +54,15 @@ class FrameworkConfig {
   /// Whether to automatically register default JVM/platform runtimes when none are supplied.
   final bool registerDefaultRuntimes;
 
+  /// Maximum concurrent isolated JavaScript plugin executions.
+  final int jsMaxConcurrency;
+
+  /// Hard timeout applied to each isolated JavaScript plugin invocation.
+  final Duration jsExecutionTimeout;
+
+  /// Maximum HTTP response body size (bytes) returned to JavaScript plugins.
+  final int jsMaxResponseBytes;
+
   const FrameworkConfig({
     this.storageDirectory,
     this.storage,
@@ -68,6 +77,9 @@ class FrameworkConfig {
     this.onSolveCloudflare,
     this.registerDefaultRuntimes = true,
     this.registerDefaultAddons = true,
+    this.jsMaxConcurrency = 4,
+    this.jsExecutionTimeout = const Duration(seconds: 30),
+    this.jsMaxResponseBytes = 2 * 1024 * 1024,
   });
 }
 

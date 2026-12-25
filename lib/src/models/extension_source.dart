@@ -1,4 +1,5 @@
 import 'media_type.dart';
+import 'source_capabilities.dart';
 
 /// Represents an extension repository registered for a specific engine.
 class ExtensionRepository {
@@ -132,6 +133,20 @@ class ExtensionSource {
 
   /// Stable composite key across engines.
   String get uniqueKey => '$engineId:$id';
+
+  /// Capabilities advertised by this source, falling back to traditional
+  /// browse/search/metadata defaults for engines that omit explicit metadata.
+  SourceCapabilities get capabilities {
+    final raw = metadata['capabilities'];
+    if (raw is Map) {
+      return SourceCapabilities.fromJson(Map<String, dynamic>.from(raw));
+    }
+    return SourceCapabilities.traditional(
+      supportsPopular: supportsPopular,
+      supportsLatest: supportsLatest,
+      supportsStreams: mediaType.isVideo,
+    );
+  }
 
   /// Package/archive identifier when the extension exposes one (e.g. `pkgName`
   /// for Aniyomi/Mihon/Kotatsu or `jarName` for CloudStream).

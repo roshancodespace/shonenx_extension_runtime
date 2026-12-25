@@ -120,36 +120,102 @@ class PageImage {
   String get effectiveUrl => (imageUrl != null && imageUrl!.isNotEmpty) ? imageUrl! : url;
 }
 
-/// Subtitle or audio track attached to a [VideoStream].
+/// Subtitle or audio track attached to a [VideoStream] or returned by a
+/// subtitle provider.
 class MediaTrack {
   final String url;
   final String label;
   final String? lang;
+  final String? id;
+  final Map<String, String> headers;
 
   const MediaTrack({
     required this.url,
     required this.label,
     this.lang,
+    this.id,
+    this.headers = const {},
   });
 }
 
-/// A playable video stream returned by anime or video extensions.
+/// Transport classification for a [VideoStream].
+enum StreamKind {
+  http,
+  hls,
+  dash,
+  torrent,
+  youtube,
+  external,
+  archive,
+  usenet,
+  unknown,
+}
+
+/// A playable or external video stream returned by anime or video extensions.
 class VideoStream {
   final String url;
   final String quality;
   final String? title;
+  final String? description;
   final Map<String, String> headers;
+  final Map<String, String> responseHeaders;
   final List<MediaTrack> subtitles;
   final List<MediaTrack> audios;
+  final StreamKind kind;
+  final bool requiresProxy;
+  final String? size;
+  final String? language;
+  final String? provider;
+  final int? seeders;
+  final int? peers;
+  final String? infoHash;
+  final int? fileIdx;
+  final String? fileMustInclude;
+  final String? bingeGroup;
+  final List<String> countryWhitelist;
+  final String? videoHash;
+  final int? videoSize;
+  final String? filename;
+  final String? clearKeys;
+  final String? externalUrl;
+  final String? ytId;
 
   const VideoStream({
     required this.url,
     required this.quality,
     this.title,
+    this.description,
     this.headers = const {},
+    this.responseHeaders = const {},
     this.subtitles = const [],
     this.audios = const [],
+    this.kind = StreamKind.http,
+    this.requiresProxy = false,
+    this.size,
+    this.language,
+    this.provider,
+    this.seeders,
+    this.peers,
+    this.infoHash,
+    this.fileIdx,
+    this.fileMustInclude,
+    this.bingeGroup,
+    this.countryWhitelist = const [],
+    this.videoHash,
+    this.videoSize,
+    this.filename,
+    this.clearKeys,
+    this.externalUrl,
+    this.ytId,
   });
+
+  /// Whether this stream can be handed to the built-in player (possibly via
+  /// the local HTTP proxy or torrent companion addon).
+  bool get isPlayableDirectly =>
+      kind == StreamKind.http ||
+      kind == StreamKind.hls ||
+      kind == StreamKind.dash ||
+      kind == StreamKind.torrent;
 }
 
 /// User-configurable extension preference descriptor.

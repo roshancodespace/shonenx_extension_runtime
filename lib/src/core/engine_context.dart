@@ -17,6 +17,9 @@ class EngineContext {
   final RuntimeRegistry runtimes;
   final FrameworkLogger logger;
   final NetworkSessionManager network;
+  final int jsMaxConcurrency;
+  final Duration jsExecutionTimeout;
+  final int jsMaxResponseBytes;
 
   const EngineContext({
     required this.rootDirectory,
@@ -26,6 +29,9 @@ class EngineContext {
     required this.runtimes,
     required this.logger,
     required this.network,
+    this.jsMaxConcurrency = 4,
+    this.jsExecutionTimeout = const Duration(seconds: 30),
+    this.jsMaxResponseBytes = 2 * 1024 * 1024,
   });
 
   /// Returns an engine-isolated directory under [extensionsDirectory].
