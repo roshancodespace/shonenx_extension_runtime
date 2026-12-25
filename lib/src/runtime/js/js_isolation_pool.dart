@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../../core/cancellation.dart';
 import '../../core/errors.dart';
 import '../../core/logging.dart';
+import 'crypto_js_bundle.dart';
 import 'html_dom_bridge.dart';
 import 'js_crypto_bridge.dart';
 import 'js_fetch_bridge.dart';
@@ -239,8 +240,13 @@ class JsIsolationPool {
       if (polyRes.isError) {
         throw RuntimeExecutionException(polyRes.stringResult);
       }
+      final cryptoRes = runtime.evaluate(cryptoJsBundle);
+      if (cryptoRes.isError) {
+        throw RuntimeExecutionException(cryptoRes.stringResult);
+      }
 
       final globals = '''
+globalThis.fetch = globalThis.__nuvioFetch;
 globalThis.SCRAPER_ID = ${jsonEncode(request.pluginId)};
 globalThis.SCRAPER_SETTINGS = ${jsonEncode(request.settings)};
 globalThis.TMDB_API_KEY = ${jsonEncode(request.tmdbApiKey)};
@@ -263,6 +269,14 @@ globalThis.__nuvioResult = { done: false };
       return globalThis.__nuvioCheerio;
     }
     if (name === 'crypto-js') return globalThis.CryptoJS;
+    if (name === 'util') {
+      return {
+        TextEncoder: globalThis.TextEncoder,
+        TextDecoder: globalThis.TextDecoder,
+        types: {},
+      };
+    }
+    if (name === 'buffer') return { Buffer: globalThis.Buffer };
     if (name === 'node-fetch' || name === 'cross-fetch') return fetch;
     throw new Error("Module '" + name + "' is not available");
   };

@@ -280,7 +280,7 @@ const String nuvioPolyfillScript = r'''
     };
   };
 
-  // Crypto helpers backed by Dart `package:crypto`.
+  // Byte/hex conversion helpers shared by Buffer and Web Crypto polyfills.
   const __bytesToHex = bytes => {
     let hex = '';
     for (let i = 0; i < bytes.length; i++) hex += (bytes[i] & 255).toString(16).padStart(2, '0');
@@ -299,44 +299,109 @@ const String nuvioPolyfillScript = r'''
     if (typeof input === 'string') return new TextEncoder().encode(input);
     return new Uint8Array(0);
   };
-  const __cryptoCall = (...args) => sendMessage('jsCrypto', JSON.stringify(args));
 
-  const __WordArray = (bytes) => ({
-    _bytes: bytes,
-    sigBytes: bytes.length,
-    toString: encoder => encoder && encoder.stringify ? encoder.stringify({ _bytes: bytes }) : __bytesToHex(bytes),
-  });
-  const __CryptoJS = {
-    enc: {
-      Hex: {
-        parse: s => __WordArray(__hexToBytes(s)),
-        stringify: wa => __bytesToHex(wa._bytes || new Uint8Array(0)),
-      },
-      Utf8: {
-        parse: s => __WordArray(new TextEncoder().encode(String(s))),
-        stringify: wa => new TextDecoder().decode(wa._bytes || new Uint8Array(0)),
-      },
-      Base64: {
-        parse: s => __WordArray(__b64ToBytes(s)),
-        stringify: wa => __bytesToB64(wa._bytes || new Uint8Array(0)),
-      },
-    },
-    lib: {
-      WordArray: {
-        create: bytes => __WordArray(__toBytes(bytes)),
-        random: n => __WordArray(__hexToBytes(__cryptoCall('randomHex', n))),
-      },
-    },
-    MD5: msg => __WordArray(__hexToBytes(__cryptoCall('digestHex', 'MD5', __bytesToHex(__toBytes(msg._bytes || msg))))),
-    SHA1: msg => __WordArray(__hexToBytes(__cryptoCall('digestHex', 'SHA1', __bytesToHex(__toBytes(msg._bytes || msg))))),
-    SHA256: msg => __WordArray(__hexToBytes(__cryptoCall('digestHex', 'SHA256', __bytesToHex(__toBytes(msg._bytes || msg))))),
-    SHA384: msg => __WordArray(__hexToBytes(__cryptoCall('digestHex', 'SHA384', __bytesToHex(__toBytes(msg._bytes || msg))))),
-    SHA512: msg => __WordArray(__hexToBytes(__cryptoCall('digestHex', 'SHA512', __bytesToHex(__toBytes(msg._bytes || msg))))),
-    HmacSHA1: (msg, key) => __WordArray(__hexToBytes(__cryptoCall('hmacHex', 'SHA1', __bytesToHex(__toBytes(key._bytes || key)), __bytesToHex(__toBytes(msg._bytes || msg))))),
-    HmacSHA256: (msg, key) => __WordArray(__hexToBytes(__cryptoCall('hmacHex', 'SHA256', __bytesToHex(__toBytes(key._bytes || key)), __bytesToHex(__toBytes(msg._bytes || msg))))),
-    HmacSHA512: (msg, key) => __WordArray(__hexToBytes(__cryptoCall('hmacHex', 'SHA512', __bytesToHex(__toBytes(key._bytes || key)), __bytesToHex(__toBytes(msg._bytes || msg))))),
-  };
-  globalThis.CryptoJS = __CryptoJS;
+  // Buffer polyfill backed by Uint8Array for bundled Node-compatible plugins.
+  if (typeof globalThis.Buffer === 'undefined') {
+    const __bytesToStr = (bytes, enc = 'utf8') => {
+      const e = String(enc || 'utf8').toLowerCase();
+      if (e === 'hex') return __bytesToHex(bytes);
+      if (e === 'base64') return __bytesToB64(bytes);
+      if (e === 'latin1' || e === 'binary' || e === 'ascii') {
+        let out = '';
+        for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i] & 255);
+        return out;
+      }
+      return new TextDecoder('utf-8').decode(bytes);
+    };
+    const __strToBytes = (str, enc = 'utf8') => {
+      const e = String(enc || 'utf8').toLowerCase();
+      if (e === 'hex') return __hexToBytes(str);
+      if (e === 'base64') return __b64ToBytes(str);
+      if (e === 'latin1' || e === 'binary' || e === 'ascii') {
+        const s = String(str);
+        const out = new Uint8Array(s.length);
+        for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 255;
+        return out;
+      }
+      return new TextEncoder().encode(String(str));
+    };
+    class __Buffer extends Uint8Array {
+      toString(enc = 'utf8', start = 0, end = this.length) {
+        return __bytesToStr(this.subarray(start, end), enc);
+      }
+      equals(other) {
+        if (!other || other.length !== this.length) return false;
+        for (let i = 0; i < this.length; i++) if (this[i] !== other[i]) return false;
+        return true;
+      }
+      copy(target, targetStart = 0, start = 0, end = this.length) {
+        const slice = this.subarray(start, end);
+        target.set(slice, targetStart);
+        return slice.length;
+      }
+      static isBuffer(obj) { return obj instanceof __Buffer; }
+      static byteLength(input, enc = 'utf8') {
+        if (typeof input === 'string') return __strToBytes(input, enc).length;
+        return input && input.byteLength != null ? input.byteLength : 0;
+      }
+      static from(input, encOrOffset, length) {
+        if (typeof input === 'string') {
+          const b = __strToBytes(input, encOrOffset || 'utf8');
+          const buf = new __Buffer(b.length);
+          buf.set(b);
+          return buf;
+        }
+        if (input instanceof ArrayBuffer) {
+          const view = new Uint8Array(input, encOrOffset || 0, length != null ? length : input.byteLength - (encOrOffset || 0));
+          const buf = new __Buffer(view.length);
+          buf.set(view);
+          return buf;
+        }
+        if (ArrayBuffer.isView(input)) {
+          const view = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+          const buf = new __Buffer(view.length);
+          buf.set(view);
+          return buf;
+        }
+        if (Array.isArray(input) || (input && typeof input.length === 'number')) {
+          const buf = new __Buffer(input.length);
+          for (let i = 0; i < input.length; i++) buf[i] = input[i] & 255;
+          return buf;
+        }
+        throw new TypeError('Unsupported Buffer.from input');
+      }
+      static alloc(size, fill) {
+        const buf = new __Buffer(Number(size) || 0);
+        if (fill !== undefined) {
+          if (typeof fill === 'number') buf.fill(fill & 255);
+          else {
+            const f = __strToBytes(String(fill), 'utf8');
+            if (f.length) for (let i = 0; i < buf.length; i++) buf[i] = f[i % f.length];
+          }
+        }
+        return buf;
+      }
+      static allocUnsafe(size) { return new __Buffer(Number(size) || 0); }
+      static concat(list, totalLength) {
+        const arrays = list.map(item => __Buffer.isBuffer(item) ? item : __Buffer.from(item));
+        const len = totalLength != null ? totalLength : arrays.reduce((a, b) => a + b.length, 0);
+        const out = new __Buffer(len);
+        let offset = 0;
+        for (const arr of arrays) {
+          if (offset >= len) break;
+          const take = Math.min(arr.length, len - offset);
+          out.set(arr.subarray(0, take), offset);
+          offset += take;
+        }
+        return out;
+      }
+    }
+    globalThis.Buffer = __Buffer;
+  }
+
+  // Crypto helpers backed by Dart `package:crypto` (full `CryptoJS` is loaded
+  // immediately afterwards from vendored `crypto-js@4.2.0`).
+  const __cryptoCall = (...args) => sendMessage('jsCrypto', JSON.stringify(args));
 
   globalThis.crypto = {
     getRandomValues: arr => {
