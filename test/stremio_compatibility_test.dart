@@ -316,4 +316,93 @@ void main() {
       await dir.delete(recursive: true);
     }
   });
+
+  test('hybrid live-TV catalog addon exposes searchableTypes and validates URLs', () async {
+    final dir = await Directory.systemTemp.createTemp();
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/missing/manifest.json')) {
+        return http.Response('not found', 404);
+      }
+      if (request.url.path.endsWith('/manifest.json')) {
+        return http.Response(
+          jsonEncode({
+            'id': 'com.hybrid.example',
+            'name': 'Hybrid Addon',
+            'version': '1.0.0',
+            'types': ['movie', 'series', 'tv'],
+            'resources': [
+              {
+                'name': 'stream',
+                'types': ['movie', 'series', 'tv'],
+                'idPrefixes': ['tt', 'tmdb:'],
+              },
+              {
+                'name': 'meta',
+                'types': ['movie', 'series', 'tv'],
+                'idPrefixes': ['tt', 'tmdb:'],
+              },
+              {
+                'name': 'catalog',
+                'types': ['tv'],
+              },
+            ],
+            'catalogs': [
+              {
+                'type': 'tv',
+                'id': 'live-now',
+                'name': 'Live Now',
+                'extra': [
+                  {'name': 'search', 'isRequired': false},
+                ],
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      return http.Response('{}', 404);
+    });
+    final framework = await ExtensionFramework.initialize(
+      config: FrameworkConfig(
+        storageDirectory: dir,
+        httpClient: client,
+        registerDefaultRuntimes: false,
+        registerDefaultAddons: false,
+      ),
+    );
+    try {
+      final engine = framework.engines.require('stremio') as StremioEngine;
+      await expectLater(
+        engine.addRepository('https://hybrid.example/missing/manifest.json'),
+        throwsA(isA<RuntimeExecutionException>()),
+      );
+
+      final repo = await engine.addRepository(
+        'https://hybrid.example/%7B%22token%22%3A%22a%22%7D/manifest.json',
+      );
+      expect(repo.name, 'Hybrid Addon');
+      final first = (await engine.fetchAvailable()).single;
+      expect(first.capabilities.searchableTypes, ['tv']);
+      expect(first.capabilities.supportsSearchFor('movie'), isFalse);
+      expect(first.capabilities.supportsSearchFor('series'), isFalse);
+      expect(first.capabilities.supportsSearchFor('anime'), isFalse);
+      expect(first.capabilities.supportsSearchFor('tv'), isTrue);
+
+      await engine.install(first);
+      await engine.replaceConfiguration(
+        first,
+        'https://hybrid.example/%7B%22token%22%3A%22b%22%7D/manifest.json',
+      );
+      final repos = await engine.getRepositories();
+      expect(repos, hasLength(1));
+      expect(
+        repos.single.url,
+        'https://hybrid.example/%7B%22token%22%3A%22b%22%7D/manifest.json',
+      );
+    } finally {
+      await framework.dispose();
+      client.close();
+      await dir.delete(recursive: true);
+    }
+  });
 }

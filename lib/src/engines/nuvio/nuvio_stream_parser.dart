@@ -25,16 +25,25 @@ Map<String, String> _stringMap(dynamic raw) {
 
 /// Parses stream objects returned by native Nuvio JS plugins (`getStreams`).
 List<VideoStream> parseNuvioStreams(dynamic raw) {
-  if (raw is! List) return const [];
+  final list = switch (raw) {
+    final List<dynamic> l => l,
+    final Map<dynamic, dynamic> m when m['streams'] is List<dynamic> =>
+      m['streams'] as List<dynamic>,
+    _ => null,
+  };
+  if (list == null) return const [];
   final out = <VideoStream>[];
 
-  for (final entry in raw.whereType<Map<dynamic, dynamic>>()) {
+  for (final entry in list.whereType<Map<dynamic, dynamic>>()) {
     final rawUrl = entry['url'];
     var url = switch (rawUrl) {
       String s => s.trim(),
       Map<dynamic, dynamic> m => (m['url']?.toString() ?? '').trim(),
       _ => '',
     };
+    if (url.startsWith('//')) {
+      url = 'https:$url';
+    }
 
     final infoHash = entry['infoHash']?.toString().trim();
     if (url.isEmpty && infoHash != null && _hexHash.hasMatch(infoHash)) {

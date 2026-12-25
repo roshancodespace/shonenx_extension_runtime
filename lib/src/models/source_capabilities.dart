@@ -280,6 +280,7 @@ class SourceCapabilities {
   final bool p2p;
   final bool adult;
   final List<String> supportedTypes;
+  final List<String> searchableTypes;
   final Map<String, List<String>> resourceIdPrefixes;
   final Map<String, List<String>> resourceTypes;
 
@@ -298,6 +299,7 @@ class SourceCapabilities {
     this.p2p = false,
     this.adult = false,
     this.supportedTypes = const [],
+    this.searchableTypes = const [],
     this.resourceIdPrefixes = const {},
     this.resourceTypes = const {},
   });
@@ -321,6 +323,20 @@ class SourceCapabilities {
       return declared.contains(type);
     }
     return supportedTypes.isEmpty || supportedTypes.contains(type);
+  }
+
+  /// True when the source exposes a searchable catalog matching [type]
+  /// (`movie`, `series`, `anime`, `tv`).
+  bool supportsSearchFor(String type) {
+    if (!search) return false;
+    if (searchableTypes.isEmpty) return true;
+    final lower = type.toLowerCase();
+    final candidates = <String>{
+      lower,
+      if (lower == 'anime') 'series',
+      if (lower == 'tv') 'series',
+    };
+    return candidates.any(searchableTypes.contains);
   }
 
   List<String>? idPrefixesFor(String resource) =>
@@ -384,6 +400,7 @@ class SourceCapabilities {
       p2p: json['p2p'] == true,
       adult: json['adult'] == true,
       supportedTypes: stringList(json['supportedTypes']),
+      searchableTypes: stringList(json['searchableTypes']),
       resourceIdPrefixes: stringListMap(json['resourceIdPrefixes']),
       resourceTypes: stringListMap(json['resourceTypes']),
     );
@@ -404,6 +421,7 @@ class SourceCapabilities {
         'p2p': p2p,
         'adult': adult,
         if (supportedTypes.isNotEmpty) 'supportedTypes': supportedTypes,
+        if (searchableTypes.isNotEmpty) 'searchableTypes': searchableTypes,
         if (resourceIdPrefixes.isNotEmpty)
           'resourceIdPrefixes': resourceIdPrefixes,
         if (resourceTypes.isNotEmpty) 'resourceTypes': resourceTypes,

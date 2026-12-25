@@ -66,12 +66,15 @@ class NuvioEngine extends JsCatalogEngine {
     String url, {
     String? name,
     Set<MediaType>? mediaTypes,
-  }) =>
-      super.addRepository(
-        normalizeNuvioManifestUri(url).toString(),
-        name: name,
-        mediaTypes: mediaTypes,
-      );
+  }) async {
+    final normalized = normalizeNuvioManifestUri(url).toString();
+    await validateRepository(normalized);
+    return super.addRepository(
+      normalized,
+      name: name,
+      mediaTypes: mediaTypes,
+    );
+  }
 
   @override
   List<ExtensionSource> parseCatalog(String body, String repoUrl) {

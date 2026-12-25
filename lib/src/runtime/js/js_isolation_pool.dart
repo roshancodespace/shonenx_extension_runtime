@@ -250,12 +250,16 @@ globalThis.fetch = globalThis.__nuvioFetch;
 globalThis.SCRAPER_ID = ${jsonEncode(request.pluginId)};
 globalThis.SCRAPER_SETTINGS = ${jsonEncode(request.settings)};
 globalThis.TMDB_API_KEY = ${jsonEncode(request.tmdbApiKey)};
+if (globalThis.process && globalThis.process.env) {
+  globalThis.process.env.TMDB_API_KEY = ${jsonEncode(request.tmdbApiKey)};
+}
 ''';
       final globalRes = runtime.evaluate(globals);
       if (globalRes.isError) {
         throw RuntimeExecutionException(globalRes.stringResult);
       }
 
+      final normalizedScript = _normalizeEsmExports(request.scriptCode);
       final encodedArgs = jsonEncode(request.args);
       final encodedFn = jsonEncode(request.entryFunction);
       final bootstrap = '''
@@ -269,6 +273,7 @@ globalThis.__nuvioResult = { done: false };
       return globalThis.__nuvioCheerio;
     }
     if (name === 'crypto-js') return globalThis.CryptoJS;
+    if (name === 'axios') return globalThis.__nuvioAxios;
     if (name === 'util') {
       return {
         TextEncoder: globalThis.TextEncoder,
@@ -282,14 +287,16 @@ globalThis.__nuvioResult = { done: false };
   };
   let __exportedGetStreams, __exportedOnSettings;
   (() => {
-${request.scriptCode}
+$normalizedScript
     if (typeof getStreams === 'function') __exportedGetStreams = getStreams;
     if (typeof onSettings === 'function') __exportedOnSettings = onSettings;
   })();
   const plugin = module.exports && (module.exports.default || module.exports);
   const target = (plugin && typeof plugin[$encodedFn] === 'function')
     ? plugin[$encodedFn]
-    : ($encodedFn === 'getStreams' ? __exportedGetStreams : ($encodedFn === 'onSettings' ? __exportedOnSettings : undefined));
+    : (typeof globalThis[$encodedFn] === 'function'
+      ? globalThis[$encodedFn]
+      : ($encodedFn === 'getStreams' ? __exportedGetStreams : ($encodedFn === 'onSettings' ? __exportedOnSettings : undefined)));
   if (typeof target !== 'function') {
     globalThis.__nuvioResult = { done: true, error: 'Missing export: ' + $encodedFn };
     return;
@@ -338,4 +345,42 @@ ${request.scriptCode}
       runtime.dispose();
     }
   }
+
+  /// Rewrites top-level ESM `export` forms into CJS-compatible statements so
+  /// plugins written with `export async function getStreams` or `export default`
+  /// execute without SyntaxErrors inside the isolated function wrapper.
+  static String _normalizeEsmExports(String code) => code
+      .replaceAllMapped(
+        RegExp(
+          r'^\s*export\s+default\s+',
+          multiLine: true,
+        ),
+        (_) => 'module.exports.default = ',
+      )
+      .replaceAllMapped(
+        RegExp(
+          r'^\s*export\s+(?=(?:async\s+)?function\b|const\b|let\b|var\b|class\b)',
+          multiLine: true,
+        ),
+        (_) => '',
+      )
+      .replaceAllMapped(
+        RegExp(
+          r'^\s*export\s*\{([^}]+)\}\s*;?\s*$',
+          multiLine: true,
+        ),
+        (match) {
+          final names = (match.group(1) ?? '')
+              .split(',')
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty);
+          final assignments = names.map((part) {
+            final pieces = part.split(RegExp(r'\s+as\s+'));
+            final local = pieces.first.trim();
+            final exported = pieces.length > 1 ? pieces[1].trim() : local;
+            return 'module.exports.$exported = $local;';
+          });
+          return assignments.join('\n');
+        },
+      );
 }

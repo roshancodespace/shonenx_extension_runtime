@@ -122,7 +122,11 @@ const String nuvioPolyfillScript = r'''
         let bin = '';
         for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
         if (this.encoding === 'latin1' || this.encoding === 'iso-8859-1') return bin;
-        return decodeURIComponent(escape(bin));
+        try {
+          return decodeURIComponent(escape(bin));
+        } catch (_) {
+          return bin;
+        }
       }
     };
   }
@@ -212,6 +216,46 @@ const String nuvioPolyfillScript = r'''
     };
   }
 
+  // Process env shim for plugins referencing process.env.
+  if (typeof globalThis.process === 'undefined') {
+    globalThis.process = { env: {} };
+  } else if (!globalThis.process.env) {
+    globalThis.process.env = {};
+  }
+
+  // Headers polyfill.
+  if (typeof globalThis.Headers === 'undefined') {
+    globalThis.Headers = class Headers {
+      constructor(init) {
+        this._map = Object.create(null);
+        if (!init) return;
+        if (typeof init.forEach === 'function') {
+          init.forEach((v, k) => this.append(k, v));
+        } else if (Array.isArray(init)) {
+          init.forEach(pair => { if (pair && pair.length >= 2) this.append(pair[0], pair[1]); });
+        } else if (typeof init === 'object') {
+          Object.keys(init).forEach(k => { if (init[k] != null) this.set(k, init[k]); });
+        }
+      }
+      _key(name) { return String(name).toLowerCase(); }
+      get(name) { const k = this._key(name); return Object.prototype.hasOwnProperty.call(this._map, k) ? this._map[k] : null; }
+      getSetCookie() { const v = this.get('set-cookie'); return v ? [v] : []; }
+      has(name) { return Object.prototype.hasOwnProperty.call(this._map, this._key(name)); }
+      set(name, value) { this._map[this._key(name)] = String(value); }
+      append(name, value) {
+        const k = this._key(name);
+        this._map[k] = Object.prototype.hasOwnProperty.call(this._map, k)
+          ? `${this._map[k]}, ${String(value)}`
+          : String(value);
+      }
+      delete(name) { delete this._map[this._key(name)]; }
+      keys() { return Object.keys(this._map); }
+      values() { return Object.values(this._map); }
+      entries() { return Object.entries(this._map); }
+      forEach(fn) { Object.entries(this._map).forEach(([k, v]) => fn(v, k, this)); }
+    };
+  }
+
   // Fetch polyfill backed by cancelable JsFetchBridge.
   const __normalizeHeaders = h => {
     const out = {};
@@ -245,40 +289,102 @@ const String nuvioPolyfillScript = r'''
     if (ArrayBuffer.isView(body)) {
       return { kind: 'base64', value: __bytesToB64(new Uint8Array(body.buffer, body.byteOffset, body.byteLength)) };
     }
+    if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
+      return { kind: 'text', value: body.toString() };
+    }
     return { kind: 'text', value: String(body) };
   };
-  globalThis.__nuvioFetch = async (url, options = {}) => {
-    if (options.signal && options.signal.aborted) throw new Error('AbortError: Request aborted');
-    const body = __normalizeBody(options.body);
-    const res = await sendMessage('jsFetch', JSON.stringify({
-      url: String(url),
-      method: (options.method || 'GET').toUpperCase(),
-      headers: __normalizeHeaders(options.headers),
-      bodyKind: body.kind,
-      body: body.value,
-      followRedirects: options.redirect !== 'manual',
-    }));
+  const __buildResponse = (res, fallbackUrl) => {
     const rawHeaders = res.headers || {};
-    const headers = {
-      get: name => rawHeaders[String(name).toLowerCase()] ?? null,
-      has: name => Object.prototype.hasOwnProperty.call(rawHeaders, String(name).toLowerCase()),
-      entries: () => Object.entries(rawHeaders),
-      forEach: fn => Object.entries(rawHeaders).forEach(([k, v]) => fn(v, k, headers)),
-    };
+    const headers = new globalThis.Headers(rawHeaders);
     return {
       ok: Boolean(res.ok),
       status: res.status,
       statusText: res.statusText || '',
-      url: res.url || String(url),
+      url: res.url || fallbackUrl,
       headers,
+      clone: () => __buildResponse(res, fallbackUrl),
       text: async () => res.body || '',
       json: async () => {
         const text = res.body || '';
         return text ? JSON.parse(text) : null;
       },
+      bytes: async () => __b64ToBytes(res.bodyBase64),
       arrayBuffer: async () => __b64ToBytes(res.bodyBase64).buffer,
     };
   };
+  globalThis.__nuvioFetch = async (input, options = {}) => {
+    const isReqObj = input && typeof input === 'object' && typeof input.url === 'string';
+    const url = isReqObj ? input.url : String(input);
+    const merged = isReqObj ? Object.assign({}, input, options) : options;
+    if (merged.signal && merged.signal.aborted) throw new Error('AbortError: Request aborted');
+    const body = __normalizeBody(merged.body);
+    const res = await sendMessage('jsFetch', JSON.stringify({
+      url,
+      method: (merged.method || 'GET').toUpperCase(),
+      headers: __normalizeHeaders(merged.headers),
+      bodyKind: body.kind,
+      body: body.value,
+      followRedirects: merged.redirect !== 'manual',
+    }));
+    return __buildResponse(res, url);
+  };
+
+  // Minimal fetch-backed axios shim for Nuvio plugins calling require('axios').
+  const __makeAxios = (defaults = {}) => {
+    const request = async (urlOrConfig, config = {}) => {
+      const cfg = typeof urlOrConfig === 'string'
+        ? Object.assign({ url: urlOrConfig }, defaults, config)
+        : Object.assign({}, defaults, urlOrConfig || {});
+      let url = cfg.url || '';
+      if (cfg.baseURL && url && !/^https?:\/\//i.test(url)) {
+        url = cfg.baseURL.replace(/\/+$/, '') + '/' + url.replace(/^\/+/, '');
+      }
+      if (cfg.params && typeof cfg.params === 'object') {
+        const qs = new URLSearchParams(cfg.params).toString();
+        if (qs) url += (url.includes('?') ? '&' : '?') + qs;
+      }
+      const headers = Object.assign({}, defaults.headers, cfg.headers);
+      let body = cfg.data;
+      if (body != null && typeof body === 'object' && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body)) {
+        if (!Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
+          headers['Content-Type'] = 'application/json';
+        }
+        body = JSON.stringify(body);
+      }
+      const res = await globalThis.__nuvioFetch(url, {
+        method: (cfg.method || 'GET').toUpperCase(),
+        headers,
+        body,
+      });
+      const rawText = await res.text();
+      let data = rawText;
+      if (cfg.responseType === 'arraybuffer') {
+        data = await res.arrayBuffer();
+      } else if (cfg.responseType !== 'text') {
+        try { data = rawText ? JSON.parse(rawText) : rawText; } catch (_) {}
+      }
+      const headerObj = {};
+      res.headers.forEach((v, k) => { headerObj[k] = v; });
+      const out = { data, status: res.status, statusText: res.statusText, headers: headerObj, config: cfg };
+      const validate = typeof cfg.validateStatus === 'function' ? cfg.validateStatus : (s => s >= 200 && s < 300);
+      if (!validate(res.status)) {
+        const err = new Error('Request failed with status code ' + res.status);
+        err.response = out;
+        throw err;
+      }
+      return out;
+    };
+    request.get = (url, cfg) => request(Object.assign({}, cfg, { url, method: 'GET' }));
+    request.delete = (url, cfg) => request(Object.assign({}, cfg, { url, method: 'DELETE' }));
+    request.head = (url, cfg) => request(Object.assign({}, cfg, { url, method: 'HEAD' }));
+    request.post = (url, data, cfg) => request(Object.assign({}, cfg, { url, data, method: 'POST' }));
+    request.put = (url, data, cfg) => request(Object.assign({}, cfg, { url, data, method: 'PUT' }));
+    request.create = (opts = {}) => __makeAxios(Object.assign({}, defaults, opts));
+    request.defaults = defaults;
+    return request;
+  };
+  globalThis.__nuvioAxios = __makeAxios();
 
   // Byte/hex conversion helpers shared by Buffer and Web Crypto polyfills.
   const __bytesToHex = bytes => {
@@ -288,6 +394,7 @@ const String nuvioPolyfillScript = r'''
   };
   const __hexToBytes = hex => {
     const clean = String(hex || '').replace(/\s+/g, '');
+    if (clean.length % 2 !== 0) throw new Error('Invalid hex string length');
     const out = new Uint8Array(clean.length / 2);
     for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.substr(i * 2, 2), 16);
     return out;

@@ -90,7 +90,7 @@ class StremioTransport {
   StremioTransport(
     this._httpClient, {
     this.maxResponseBytes = 5 * 1024 * 1024,
-    this.timeout = const Duration(seconds: 25),
+    this.timeout = const Duration(seconds: 45),
     this.maxCacheEntries = 64,
   });
 
