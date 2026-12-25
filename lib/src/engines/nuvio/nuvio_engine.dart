@@ -77,7 +77,25 @@ class NuvioEngine extends JsCatalogEngine {
               .resolve(filename.replaceFirst(RegExp(r'^/+'), ''))
               .toString(),
           metadata: {
-            'manifest': {'types': types.toList()},
+            'manifest': {
+              'id': scraperId,
+              'name': scraper['name']?.toString() ?? scraperId,
+              'version': scraper['version']?.toString() ?? '1.0.0',
+              'types': types.toList(),
+              'resources': const ['catalog', 'meta'],
+              'catalogs': [
+                for (final t in types)
+                  {
+                    'id': 'top',
+                    'type': t,
+                    'name': t,
+                    'extra': const [
+                      {'name': 'search'},
+                      {'name': 'skip'},
+                    ],
+                  },
+              ],
+            },
             'settings': scraper['settings'] ?? [],
           },
         ),

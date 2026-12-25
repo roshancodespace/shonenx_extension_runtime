@@ -235,26 +235,28 @@ void main() {
               );
             }
             if (req.url.path.contains('/catalog/')) {
+              final idx = req.url.pathSegments.indexOf('catalog');
               return http.Response(
                 jsonEncode({
                   'metas': [
                     {
                       'id': 'tt1',
                       'name': 'Demo',
-                      'type': req.url.pathSegments[1],
+                      'type': req.url.pathSegments[idx + 1],
                     },
                   ],
                 }),
                 200,
               );
             }
+            final metaIdx = req.url.pathSegments.indexOf('meta');
             return http.Response(
               jsonEncode({
                 'meta': {
                   'name': 'Demo',
                   'moviedb_id': 42,
                   'videos': [
-                    if (req.url.pathSegments[1] != 'movie')
+                    if (req.url.pathSegments[metaIdx + 1] != 'movie')
                       {'id': 'tt1:2:4', 'season': 2, 'episode': 4},
                   ],
                 },

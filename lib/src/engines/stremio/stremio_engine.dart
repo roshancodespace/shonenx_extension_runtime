@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
-
 import '../../core/cancellation.dart';
 import '../../core/engine_context.dart';
 import '../../core/engine_contract.dart';
@@ -9,33 +7,41 @@ import '../../core/errors.dart';
 import '../../models/extension_source.dart';
 import '../../models/media_models.dart';
 import '../../models/media_type.dart';
+import '../../models/source_capabilities.dart';
 import '../shared/js_catalog_engine.dart';
+import 'stremio_models.dart';
+import 'stremio_stream_parser.dart';
+import 'stremio_transport.dart';
 
-Uri normalizeAddonManifestUri(String value) {
-  var raw = value.trim();
-  if (raw.startsWith('stremio://')) {
-    raw = raw.replaceFirst('stremio://', 'https://');
-  }
-  if (!raw.contains('://')) raw = 'https://$raw';
-  final uri = Uri.parse(raw);
-  if (!{'http', 'https'}.contains(uri.scheme) || uri.host.isEmpty) {
-    throw const FormatException('Expected an HTTP manifest URL');
-  }
-  final path = uri.path.replaceFirst(RegExp(r'/+$'), '');
-  return uri
-      .replace(
-        path: path.endsWith('/manifest.json') ? path : '$path/manifest.json',
-      )
-      .removeFragment();
-}
+export 'stremio_models.dart'
+    show
+        StremioBehaviorHints,
+        StremioCatalog,
+        StremioConfigField,
+        StremioManifest,
+        StremioResource;
+export 'stremio_stream_parser.dart'
+    show parseStremioStreams, parseStremioSubtitles;
+export 'stremio_transport.dart'
+    show
+        encodeStremioExtraArgs,
+        normalizeAddonManifestUri,
+        stremioConfigureUrl,
+        stremioSourceId;
 
-List<Map> objects(dynamic value) =>
-    value is List ? value.whereType<Map>().toList() : const [];
+// Kept as aliases for sibling engines until Nuvio splits its own helpers.
+List<Map<dynamic, dynamic>> objects(dynamic value) => mapList(value);
+List<String> strings(dynamic value) => stringList(value);
+List<VideoStream> parseStreams(dynamic raw) => parseStremioStreams(raw);
 
-List<String> strings(dynamic value) =>
-    value is List ? value.whereType<String>().toList() : const [];
-
+/// Pure-Dart engine implementing the official Stremio addon HTTP protocol.
+///
+/// Never performs implicit requests to third-party metadata addons (such as
+/// Cinemeta). Stream-only and subtitle-only addons operate strictly on the
+/// resources and ID prefixes declared in their manifest.
 class StremioEngine extends CatalogEngine {
+  StremioTransport? _transport;
+
   @override
   String get id => 'stremio';
 
@@ -46,111 +52,154 @@ class StremioEngine extends CatalogEngine {
   Set<MediaType> get supportedMediaTypes => const {MediaType.video};
 
   @override
+  bool get isConfigurable => true;
+
+  @override
+  String normalizeRepositoryUrl(String rawUrl) =>
+      normalizeAddonManifestUri(rawUrl).toString();
+
+  @override
+  String? configurationUrl(ExtensionSource source) {
+    final url = source.repoUrl;
+    if (url == null || url.isEmpty) return null;
+    if (!source.capabilities.configurable) return null;
+    try {
+      return stremioConfigureUrl(url);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  StremioTransport get transport => _transport ??= StremioTransport(
+        context.httpClient,
+      );
+
+  @override
   Future<ExtensionRepository> addRepository(
     String url, {
     String? name,
     Set<MediaType>? mediaTypes,
-  }) => super.addRepository(
-    normalizeAddonManifestUri(url).toString(),
-    name: name,
-    mediaTypes: mediaTypes,
-  );
+  }) =>
+      super.addRepository(
+        normalizeAddonManifestUri(url).toString(),
+        name: name,
+        mediaTypes: mediaTypes,
+      );
 
   @override
   List<ExtensionSource> parseCatalog(String body, String repoUrl) {
-    final manifest = jsonDecode(body);
-    if (manifest is! Map ||
-        manifest['id'] is! String ||
-        manifest['name'] is! String ||
-        manifest['version'] == null) {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map) {
       throw const FormatException('Invalid Stremio manifest');
     }
-    final types = strings(manifest['types']);
-    if (!types.any(
-      (type) => const ['movie', 'series', 'anime', 'tv'].contains(type),
-    )) {
-      return [];
+    final manifest = StremioManifest.fromJson(decoded);
+    if (manifest.resources.isEmpty) {
+      throw const FormatException('Stremio manifest declares no resources');
     }
+
+    final sourceId = stremioSourceId(manifest.id, repoUrl);
+    final caps = manifest.toCapabilities();
     return [
       ExtensionSource(
-        id: '${manifest['id']}@${sha256.convert(utf8.encode(repoUrl))}',
+        id: sourceId,
         engineId: id,
-        name: manifest['name'] as String,
-        version: manifest['version'].toString(),
+        name: manifest.name,
+        version: manifest.version,
         mediaType: MediaType.video,
         repoUrl: repoUrl,
-        iconUrl: manifest['logo']?.toString(),
-        metadata: {'manifest': manifest},
+        iconUrl: manifest.logo,
+        isNsfw: manifest.behaviorHints.adult,
+        supportsPopular: caps.catalog,
+        supportsLatest: manifest.catalogs.length > 1,
+        metadata: {
+          'manifest': manifest.raw,
+          'capabilities': caps.toJson(),
+          if (manifest.description != null) 'description': manifest.description,
+          if (manifest.background != null) 'background': manifest.background,
+          if (manifest.config.isNotEmpty)
+            'configFields': manifest.config.map((f) => f.toJson()).toList(),
+        },
       ),
     ];
   }
 
   @override
   ExtensionSession openSession(ExtensionSource source) =>
-      StremioSession(source, context);
+      StremioSession(source, context, transport: transport);
+
+  @override
+  Future<void> dispose() async {
+    _transport?.clearCache();
+    _transport = null;
+    await super.dispose();
+  }
 }
 
 class StremioSession extends ExtensionSession {
-  static const cinemeta = 'https://v3-cinemeta.strem.io/manifest.json';
-
   @override
   final ExtensionSource source;
   final EngineContext context;
+  final StremioTransport _transport;
+  StremioManifest? _cachedManifest;
 
-  StremioSession(this.source, this.context);
+  StremioSession(
+    this.source,
+    this.context, {
+    StremioTransport? transport,
+  }) : _transport = transport ?? StremioTransport(context.httpClient);
 
-  Map get manifest => source.metadata['manifest'] as Map? ?? const {};
-  List<String> get types => strings(manifest['types']);
-  String get manifestUrl => source.repoUrl ?? cinemeta;
-
-  bool supports(String resource, String type, String id) {
-    final resources = manifest['resources'];
-    if (resources is! List) return false;
-    return resources.any((entry) {
-      if (entry is String && entry != resource) return false;
-      if (entry is Map && entry['name'] != resource) return false;
-      if (entry is! Map && entry is! String) return false;
-      final allowed = entry is Map && entry['types'] is List
-          ? strings(entry['types'])
-          : types;
-      final prefixes = strings(
-        entry is Map
-            ? entry['idPrefixes'] ?? manifest['idPrefixes']
-            : manifest['idPrefixes'],
-      );
-      return (allowed.isEmpty || allowed.contains(type)) &&
-          (prefixes.isEmpty || prefixes.any(id.startsWith));
-    });
+  StremioManifest get manifest {
+    final existing = _cachedManifest;
+    if (existing != null) return existing;
+    final raw = source.metadata['manifest'];
+    if (raw is Map && raw['id'] is String && raw['name'] is String) {
+      return _cachedManifest = StremioManifest.fromJson(raw);
+    }
+    return _cachedManifest = StremioManifest(
+      id: source.id,
+      name: source.name,
+      version: source.version,
+    );
   }
 
-  Future<Map> request(
-    String base,
-    List<String> path,
-    CancellationToken? token,
-  ) async {
-    token?.throwIfCancelled();
-    final uri = normalizeAddonManifestUri(base);
-    final segments = path.map(
-      (segment) => segment.startsWith('search=') || segment.startsWith('skip=')
-          ? segment
-          : Uri.encodeComponent(segment),
-    );
-    final url = uri.replace(
-      path:
-          '${uri.path.substring(0, uri.path.lastIndexOf('/') + 1)}${segments.join('/')}',
-    );
-    final response = await context.httpClient
-        .get(url)
-        .timeout(const Duration(seconds: 30));
-    token?.throwIfCancelled();
-    if (response.statusCode != 200) {
-      throw RuntimeExecutionException(
-        'Addon request failed (${response.statusCode})',
+  String get manifestUrl {
+    final url = source.repoUrl;
+    if (url == null || url.isEmpty) {
+      throw const RuntimeExecutionException(
+        'Missing manifest URL for Stremio addon',
       );
     }
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map) throw const FormatException('Invalid addon response');
-    return decoded;
+    return url;
+  }
+
+  bool supports(
+    String resource,
+    String type,
+    String id, {
+    Map<String, String> extras = const {},
+  }) =>
+      manifest.isResourceSupported(resource, type, id, extras: extras);
+
+  Future<Map<String, dynamic>> _requestResource({
+    required String resource,
+    required String type,
+    required String id,
+    Map<String, String> extras = const {},
+    CancellationToken? cancellationToken,
+    bool cacheable = true,
+  }) {
+    final uri = _transport.buildResourceUri(
+      manifestUrl,
+      resource: resource,
+      type: type,
+      id: id,
+      extras: extras,
+    );
+    return _transport.getJson(
+      uri,
+      cancellationToken: cancellationToken,
+      cacheable: cacheable,
+    );
   }
 
   String key(String type, String id) => '$type/${Uri.encodeComponent(id)}';
@@ -164,92 +213,166 @@ class StremioSession extends ExtensionSession {
     );
   }
 
-  MediaItem itemFrom(Map meta, String type, String id) => MediaItem(
-    url: key(type, id),
-    title: (meta['name'] ?? meta['title'] ?? id).toString(),
-    coverUrl: meta['poster']?.toString(),
-    description: meta['description']?.toString(),
-    genres: strings(meta['genres'] ?? meta['genre']),
-    metadata: {
-      'type': type,
-      if (meta['moviedb_id'] != null) 'tmdbId': meta['moviedb_id'],
-    },
-  );
-
-  Future<MediaPage> catalog(
-    int page,
-    String? query,
-    bool latest,
-    CancellationToken? token,
-  ) async {
-    final search = query != null && query.isNotEmpty;
-    final items = <String, MediaItem>{};
-    var next = false;
-    final catalogs = objects(manifest['catalogs']);
-    final supportedTypes = types.where(
-      (t) => ['movie', 'series', 'anime', 'tv'].contains(t),
+  MediaItem itemFrom(Map<dynamic, dynamic> meta, String type, String id) {
+    final tmdbId = meta['moviedb_id']?.toString();
+    final imdbId = meta['imdb_id']?.toString() ?? (id.startsWith('tt') ? id : null);
+    return MediaItem(
+      url: key(type, id),
+      title: (meta['name'] ?? meta['title'] ?? id).toString(),
+      coverUrl: meta['poster']?.toString(),
+      description: meta['description']?.toString(),
+      genres: stringList(meta['genres'] ?? meta['genre']),
+      metadata: {
+        'type': type,
+        'id': id,
+        if (tmdbId != null && tmdbId.isNotEmpty) 'tmdbId': tmdbId,
+        if (imdbId != null && imdbId.isNotEmpty) 'imdbId': imdbId,
+        if (meta['background'] != null)
+          'background': meta['background'].toString(),
+        if (meta['logo'] != null) 'logo': meta['logo'].toString(),
+        if (meta['banner'] != null) 'banner': meta['banner'].toString(),
+        if (meta['posterShape'] != null)
+          'posterShape': meta['posterShape'].toString(),
+        if (meta['releaseInfo'] != null)
+          'releaseInfo': meta['releaseInfo'].toString(),
+        if (meta['imdbRating'] != null)
+          'imdbRating': meta['imdbRating'].toString(),
+        if (meta['runtime'] != null) 'runtime': meta['runtime'].toString(),
+        if (meta['behaviorHints'] is Map)
+          'behaviorHints': Map<String, dynamic>.from(
+            meta['behaviorHints'] as Map,
+          ),
+        if (meta['links'] is List) 'links': meta['links'],
+        if (meta['trailers'] is List) 'trailers': meta['trailers'],
+      },
     );
-    for (final type in supportedTypes) {
-      final candidates = catalogs.where((c) {
-        if (c['type'] != type) return false;
-        final extras = objects(c['extra']);
-        final names = {
-          ...strings(c['extraSupported']),
-          ...extras.map((e) => e['name']),
-        };
-        final required = extras.where((e) => e['isRequired'] == true);
-        return (!search || names.contains('search')) &&
-            required.every((e) => search && e['name'] == 'search');
+  }
+
+  @override
+  Future<List<CatalogDescriptor>> getCatalogs() async =>
+      manifest.toCatalogDescriptors(source.id);
+
+  @override
+  Future<MediaPage> getCatalog(
+    CatalogDescriptor catalog, {
+    int page = 1,
+    Map<String, String> extras = const {},
+    CancellationToken? cancellationToken,
+  }) async {
+    final requestExtras = <String, String>{...extras};
+    if (page > 1) {
+      if (!catalog.supportsSkip) {
+        return const MediaPage(items: []);
+      }
+      requestExtras['skip'] = '${(page - 1) * catalog.skipStep}';
+    }
+    if (!supports(
+      'catalog',
+      catalog.type,
+      catalog.id,
+      extras: requestExtras,
+    )) {
+      return const MediaPage(items: []);
+    }
+
+    final data = await _requestResource(
+      resource: 'catalog',
+      type: catalog.type,
+      id: catalog.id,
+      extras: requestExtras,
+      cancellationToken: cancellationToken,
+    );
+    final metas = mapList(data['metas'] ?? data['metasDetailed']);
+    final items = <String, MediaItem>{};
+    for (final meta in metas) {
+      final metaId = meta['id']?.toString();
+      if (metaId == null || metaId.isEmpty) continue;
+      final item = itemFrom(
+        meta,
+        meta['type']?.toString() ?? catalog.type,
+        metaId,
+      );
+      items[item.url] = item;
+    }
+    return MediaPage(
+      items: items.values.toList(),
+      hasNextPage: catalog.supportsSkip && metas.length >= catalog.skipStep,
+    );
+  }
+
+  Future<MediaPage> _browseDefaultCatalog(
+    int page, {
+    String? query,
+    required bool latest,
+    CancellationToken? cancellationToken,
+  }) async {
+    if (manifest.catalogs.isEmpty) {
+      return const MediaPage(items: []);
+    }
+    final isSearch = query != null && query.isNotEmpty;
+    final items = <String, MediaItem>{};
+    var hasNext = false;
+
+    final grouped = <String, List<StremioCatalog>>{};
+    for (final catalog in manifest.catalogs) {
+      grouped.putIfAbsent(catalog.type, () => []).add(catalog);
+    }
+
+    for (final entry in grouped.entries) {
+      final candidates = entry.value.where((c) {
+        final descriptor = c.toDescriptor(source.id, manifest.behaviorHints);
+        if (isSearch) {
+          return descriptor.supportsSearch &&
+              descriptor.extras
+                  .where((e) => e.isRequired)
+                  .every((e) => e.name == 'search');
+        }
+        return !descriptor.searchRequired &&
+            descriptor.defaultBrowseExtras() != null;
       }).toList();
-      final chosen = candidates.isEmpty
-          ? null
-          : candidates[latest && candidates.length > 1 ? 1 : 0];
-      if (chosen == null && !['movie', 'series', 'tv'].contains(type)) continue;
-      final actualType = chosen == null && type == 'tv' ? 'series' : type;
-      final extras = objects(chosen?['extra']);
-      final canSkip = chosen == null
-          ? !search
-          : strings(chosen['extraSupported']).contains('skip') ||
-                extras.any((e) => e['name'] == 'skip');
-      if (page > 1 && !canSkip) continue;
-      final params = [
-        if (search) 'search=${Uri.encodeComponent(query)}',
-        if (page > 1) 'skip=${(page - 1) * 100}',
-      ];
-      final id = chosen?['id']?.toString() ?? 'top';
-      final data = await request(chosen == null ? cinemeta : manifestUrl, [
-        'catalog',
-        actualType,
-        if (params.isEmpty) '$id.json' else id,
-        if (params.isNotEmpty) '${params.join('&')}.json',
-      ], token);
-      final metas = objects(data['metas'] ?? data['metasDetailed']);
-      next |= canSkip && metas.length >= 100;
-      for (final meta in metas) {
-        final metaId = meta['id']?.toString();
-        if (metaId == null || metaId.isEmpty) continue;
-        final item = itemFrom(
-          meta,
-          meta['type']?.toString() ?? actualType,
-          metaId,
-        );
+      if (candidates.isEmpty) continue;
+
+      final chosen = candidates[latest && candidates.length > 1 ? 1 : 0];
+      final descriptor = chosen.toDescriptor(source.id, manifest.behaviorHints);
+      final extras = <String, String>{
+        if (isSearch) 'search': query,
+        if (!isSearch) ...?descriptor.defaultBrowseExtras(),
+      };
+      final result = await getCatalog(
+        descriptor,
+        page: page,
+        extras: extras,
+        cancellationToken: cancellationToken,
+      );
+      hasNext |= result.hasNextPage;
+      for (final item in result.items) {
         items[item.url] = item;
       }
     }
-    return MediaPage(items: items.values.toList(), hasNextPage: next);
+    return MediaPage(items: items.values.toList(), hasNextPage: hasNext);
   }
 
   @override
   Future<MediaPage> getPopular(
     int page, {
     CancellationToken? cancellationToken,
-  }) => catalog(page, null, false, cancellationToken);
+  }) =>
+      _browseDefaultCatalog(
+        page,
+        latest: false,
+        cancellationToken: cancellationToken,
+      );
 
   @override
   Future<MediaPage> getLatest(
     int page, {
     CancellationToken? cancellationToken,
-  }) => catalog(page, null, true, cancellationToken);
+  }) =>
+      _browseDefaultCatalog(
+        page,
+        latest: true,
+        cancellationToken: cancellationToken,
+      );
 
   @override
   Future<MediaPage> search(
@@ -257,7 +380,13 @@ class StremioSession extends ExtensionSession {
     int page, {
     List<dynamic> filters = const [],
     CancellationToken? cancellationToken,
-  }) => catalog(page, query, false, cancellationToken);
+  }) =>
+      _browseDefaultCatalog(
+        page,
+        query: query,
+        latest: false,
+        cancellationToken: cancellationToken,
+      );
 
   @override
   Future<MediaDetail> getDetail(
@@ -265,30 +394,46 @@ class StremioSession extends ExtensionSession {
     CancellationToken? cancellationToken,
   }) async {
     final (type, id) = parseKey(item.url);
-    final data = await request(
-      supports('meta', type, id) ? manifestUrl : cinemeta,
-      ['meta', type, '$id.json'],
-      cancellationToken,
+    if (!supports('meta', type, id)) {
+      throw RuntimeExecutionException(
+        'Addon "${source.name}" does not provide metadata for "$type/$id"',
+      );
+    }
+    final data = await _requestResource(
+      resource: 'meta',
+      type: type,
+      id: id,
+      cancellationToken: cancellationToken,
     );
     final meta = data['meta'];
-    if (meta is! Map)
+    if (meta is! Map) {
       throw const RuntimeExecutionException('Addon returned no metadata');
+    }
     final detail = itemFrom(meta, type, id);
     final episodes = [
-      for (final video in objects(meta['videos']))
+      for (final video in mapList(meta['videos']))
         if (video['id'] != null)
           MediaEpisode(
             url: key(type, video['id'].toString()),
-            name:
-                (video['title'] ??
-                        video['name'] ??
-                        'Episode ${video['episode'] ?? ''}')
-                    .toString(),
+            name: (video['title'] ??
+                    video['name'] ??
+                    'Episode ${video['episode'] ?? ''}')
+                .toString(),
             number: double.tryParse('${video['episode'] ?? video['number']}'),
             season: int.tryParse('${video['season']}'),
             description: video['overview']?.toString(),
             dateUpload: DateTime.tryParse('${video['released']}')
                 ?.millisecondsSinceEpoch,
+            metadata: {
+              if (video['thumbnail'] != null)
+                'thumbnail': video['thumbnail'].toString(),
+              if (video['startTime'] != null)
+                'startTime': video['startTime'].toString(),
+              if (video['endTime'] != null)
+                'endTime': video['endTime'].toString(),
+              if (video['runtime'] != null)
+                'runtime': video['runtime'].toString(),
+            },
           ),
     ];
     if (type == 'movie' && episodes.isEmpty) {
@@ -305,62 +450,139 @@ class StremioSession extends ExtensionSession {
     CancellationToken? cancellationToken,
   }) async {
     final (type, id) = parseKey(episode.url);
-    if (!supports('stream', type, id)) return [];
-    final data = await request(manifestUrl, [
-      'stream',
-      type,
-      '$id.json',
-    ], cancellationToken);
-    return parseStreams(data['streams']);
+    if (!supports('stream', type, id)) return const [];
+    final data = await _requestResource(
+      resource: 'stream',
+      type: type,
+      id: id,
+      cancellationToken: cancellationToken,
+    );
+    return parseStremioStreams(data['streams']);
   }
-}
 
-List<VideoStream> parseStreams(dynamic raw) {
-  final result = <VideoStream>[];
-  for (final stream in objects(raw)) {
-    var url = stream['url']?.toString() ?? '';
-    final hash = stream['infoHash']?.toString();
-    if (url.isEmpty &&
-        hash != null &&
-        RegExp(r'^[a-fA-F0-9]{40}$').hasMatch(hash)) {
-      final trackers = strings(stream['sources'])
-          .where((source) => source.startsWith('tracker:'));
-      final fileIndex = int.tryParse('${stream['fileIdx']}');
-      url =
-          'magnet:?xt=urn:btih:$hash'
-          '${trackers.map((t) => '&tr=${Uri.encodeComponent(t.substring(8))}').join()}'
-          '${fileIndex != null && fileIndex >= 0 ? '&so=$fileIndex' : ''}';
+  (String, String)? _matchIdentity(String resource, MediaIdentity identity) {
+    final candidateTypes = <String>{
+      identity.type,
+      if (identity.type == 'anime') 'series',
+      if (identity.type == 'tv') 'series',
+    };
+    final candidates = identity.candidateIds();
+    for (final type in candidateTypes) {
+      for (final candidate in candidates) {
+        if (supports(resource, type, candidate)) {
+          return (type, candidate);
+        }
+      }
     }
-    final uri = Uri.tryParse(url);
-    if (uri == null || !['http', 'https', 'magnet'].contains(uri.scheme))
-      continue;
-    final hints = stream['behaviorHints'];
-    final proxy = hints is Map ? hints['proxyHeaders'] : null;
-    final headers =
-        stream['headers'] ?? (proxy is Map ? proxy['request'] : null);
-    result.add(
-      VideoStream(
-        url: url,
-        quality: (stream['quality'] ?? stream['name'] ?? 'Default').toString(),
-        title: (stream['title'] ?? stream['name'])?.toString(),
-        headers: headers is Map
-            ? headers.map((k, v) => MapEntry(k.toString(), v.toString()))
-            : const {},
-        subtitles: [
-          for (final track in objects(stream['subtitles']))
-            if (track['url'] is String && (track['url'] as String).isNotEmpty)
-              MediaTrack(
-                url: track['url'] as String,
-                label:
-                    (track['lang'] ??
-                            track['language'] ??
-                            track['name'] ??
-                            'Subtitle')
-                        .toString(),
-              ),
-        ],
-      ),
+    return null;
+  }
+
+  @override
+  Future<List<VideoStream>> getStreamsForIdentity(
+    MediaIdentity identity, {
+    CancellationToken? cancellationToken,
+  }) async {
+    final match = _matchIdentity('stream', identity);
+    if (match == null) return const [];
+    final data = await _requestResource(
+      resource: 'stream',
+      type: match.$1,
+      id: match.$2,
+      cancellationToken: cancellationToken,
+    );
+    return parseStremioStreams(data['streams']);
+  }
+
+  @override
+  Future<List<MediaTrack>> getSubtitles(
+    MediaIdentity identity, {
+    CancellationToken? cancellationToken,
+  }) async {
+    final match = _matchIdentity('subtitles', identity);
+    if (match == null) return const [];
+    final extras = <String, String>{
+      if (identity.videoHash != null && identity.videoHash!.isNotEmpty)
+        'videoHash': identity.videoHash!,
+      if (identity.videoSize != null && identity.videoSize! > 0)
+        'videoSize': '${identity.videoSize}',
+      if (identity.filename != null && identity.filename!.isNotEmpty)
+        'filename': identity.filename!,
+    };
+    final data = await _requestResource(
+      resource: 'subtitles',
+      type: match.$1,
+      id: match.$2,
+      extras: extras,
+      cancellationToken: cancellationToken,
+    );
+    return parseStremioSubtitles(data['subtitles']);
+  }
+
+  @override
+  Future<void> emitActivityEvent(
+    ActivityEvent event, {
+    CancellationToken? cancellationToken,
+  }) async {
+    final resource = event.isPlayerEvent ? 'player' : 'library';
+    final match = _matchIdentity(resource, event.identity);
+    if (match == null) return;
+
+    final action = switch (event.type) {
+      ActivityEventType.start => 'start',
+      ActivityEventType.pause => 'pause',
+      ActivityEventType.stop => 'stop',
+      ActivityEventType.libraryAdd => 'libraryAdd',
+      ActivityEventType.libraryRemove => 'libraryRemove',
+      ActivityEventType.watched => 'watched',
+      ActivityEventType.unwatched => 'unwatched',
+    };
+    final extras = <String, String>{
+      'action': action,
+      if (event.isPlayerEvent && event.positionMs != null)
+        'currentTime': '${event.positionMs}',
+      if (event.isPlayerEvent && event.durationMs != null)
+        'duration': '${event.durationMs}',
+      if (event.isLibraryEvent && event.videoIds.isNotEmpty)
+        'videoId': event.videoIds.join(','),
+    };
+    await _requestResource(
+      resource: resource,
+      type: match.$1,
+      id: match.$2,
+      extras: extras,
+      cancellationToken: cancellationToken,
+      cacheable: false,
     );
   }
-  return result;
+
+  @override
+  Future<List<ExtensionRepository>> getAddonCatalogs() async {
+    if (manifest.addonCatalogs.isEmpty) return const [];
+    final repos = <ExtensionRepository>[];
+    for (final catalog in manifest.addonCatalogs) {
+      try {
+        final data = await _requestResource(
+          resource: 'addon_catalog',
+          type: catalog.type,
+          id: catalog.id,
+        );
+        for (final entry in mapList(data['addons'])) {
+          final transportUrl = entry['transportUrl']?.toString();
+          if (transportUrl == null || transportUrl.isEmpty) continue;
+          final nested = entry['manifest'];
+          repos.add(
+            ExtensionRepository(
+              engineId: 'stremio',
+              url: normalizeAddonManifestUri(transportUrl).toString(),
+              name: nested is Map ? nested['name']?.toString() : null,
+              mediaTypes: const {MediaType.video},
+            ),
+          );
+        }
+      } catch (_) {
+        // Ignore individual addon catalog failures so remaining catalogs load.
+      }
+    }
+    return repos;
+  }
 }
