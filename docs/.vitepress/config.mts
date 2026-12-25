@@ -36,6 +36,8 @@ export default defineConfig({
           { text: 'Mihon / Tachiyomi', link: '/engines/mihon' },
           { text: 'Kotatsu', link: '/engines/kotatsu' },
           { text: 'CloudStream', link: '/engines/cloudstream' },
+          { text: 'Stremio', link: '/engines/stremio' },
+          { text: 'Nuvio', link: '/engines/nuvio' },
         ],
       },
       {

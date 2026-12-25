@@ -46,4 +46,11 @@ Special thanks to **[AnymeXExtensionRuntimeBridge](https://github.com/RyanYuuki/
 
 ### Stremio and Nuvio
 
-Add an HTTP(S) addon manifest (or a Stremio install URL) under Stremio, or a Nuvio repository manifest under Nuvio. Both expose video sources; Nuvio uses QuickJS and Cinemeta for discovery. Direct HTTP(S) and magnet streams, request headers and embedded subtitle lists are supported. Nuvio plugins requiring numeric TMDB IDs can use a TMDB API key in source settings. Additional Node libraries (such as crypto-js) are not supported yet.
+Add an HTTP(S) addon manifest (or a `stremio://` install URL) under **Stremio**, or a Nuvio plugin repository manifest under **Nuvio**. Neither engine falls back implicitly to Cinemeta:
+
+- **Stremio**: pure-Dart manifest-driven protocol supporting catalogs, search/filters/pagination, metadata, direct-by-ID streams, subtitles (with video hash/size/filename hints), addon catalogs, configuration URLs, and consent-gated `player`/`library` events.
+- **Nuvio**: native JavaScript plugins executed inside isolated QuickJS contexts (`JsIsolationPool`) with cancelable `fetch`, SSRF protection, Cheerio-compatible DOM (`HtmlDomBridge`), vendored **`crypto-js@4.2.0`** (MIT), `Buffer`/`util` shims, Web Crypto subset, and dynamic `onSettings()`. Plugins requiring numeric TMDB IDs can resolve IMDb IDs via an optional TMDB API key in source settings.
+- **Host orchestration**: use `framework.resolveStreamsProgressive(identity)`, `framework.resolveSubtitles(identity)`, `framework.fetchCatalogRef(ref)`, `framework.probeDirectCapabilities(source, identity)`, and `framework.dispatchActivityEvent(event)` instead of re-implementing concurrency, deduplication, or consent checks in host apps.
+
+See `docs/engines/stremio.md`, `docs/engines/nuvio.md`, and `example/main.dart` for details.
+
