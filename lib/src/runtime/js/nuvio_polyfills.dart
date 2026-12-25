@@ -1,0 +1,402 @@
+/// JavaScript polyfills for isolated Nuvio plugin execution inside QuickJS.
+///
+/// Matches the surface exposed by `NuvioMedia/NuvioMobile`'s `JsBindings.kt`
+/// without requiring a Node.js runtime or mutating Sora/LNReader globals.
+const String nuvioPolyfillScript = r'''
+(() => {
+  if (typeof globalThis.global === 'undefined') globalThis.global = globalThis;
+  if (typeof globalThis.window === 'undefined') globalThis.window = globalThis;
+  if (typeof globalThis.self === 'undefined') globalThis.self = globalThis;
+
+  // Console forwarding to FrameworkLogger.
+  const __log = (level, args) => {
+    try {
+      sendMessage('jsLog', JSON.stringify({
+        level,
+        message: args.map(v => {
+          if (v === undefined) return 'undefined';
+          if (v === null) return 'null';
+          if (typeof v === 'object') {
+            try { return JSON.stringify(v); } catch (_) { return String(v); }
+          }
+          return String(v);
+        }).join(' ').slice(0, 4096)
+      }));
+    } catch (_) {}
+  };
+  globalThis.console = {
+    log: (...args) => __log('debug', args),
+    info: (...args) => __log('info', args),
+    warn: (...args) => __log('warn', args),
+    error: (...args) => __log('error', args),
+    debug: (...args) => __log('debug', args),
+  };
+
+  // Timers backed by host async delays (capped at 60s).
+  let __timerSeq = 0;
+  const __timers = Object.create(null);
+  const __clampDelay = (ms, interval) => {
+    let d = Number(ms);
+    if (!Number.isFinite(d) || d < 0) d = 0;
+    d = Math.min(Math.floor(d), 60000);
+    return interval && d < 1 ? 1 : d;
+  };
+  globalThis.setTimeout = (cb, delay, ...args) => {
+    if (typeof cb !== 'function') throw new TypeError('Timer callback must be a function');
+    const id = ++__timerSeq;
+    __timers[id] = true;
+    sendMessage('jsTimer', JSON.stringify({ ms: __clampDelay(delay, false) })).then(() => {
+      if (!__timers[id]) return;
+      delete __timers[id];
+      try { cb(...args); } catch (e) { console.error(e); }
+    }, () => { delete __timers[id]; });
+    return id;
+  };
+  globalThis.clearTimeout = id => { delete __timers[id]; };
+  globalThis.setInterval = (cb, delay, ...args) => {
+    if (typeof cb !== 'function') throw new TypeError('Timer callback must be a function');
+    const id = ++__timerSeq;
+    const ms = __clampDelay(delay, true);
+    __timers[id] = true;
+    const tick = () => {
+      sendMessage('jsTimer', JSON.stringify({ ms })).then(() => {
+        if (!__timers[id]) return;
+        try { cb(...args); } catch (e) { console.error(e); }
+        if (__timers[id]) tick();
+      }, () => { delete __timers[id]; });
+    };
+    tick();
+    return id;
+  };
+  globalThis.clearInterval = id => { delete __timers[id]; };
+
+  // Base64 helpers.
+  const __b64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  if (typeof globalThis.btoa === 'undefined') {
+    globalThis.btoa = value => {
+      const s = String(value);
+      let out = '';
+      for (let i = 0; i < s.length; i += 3) {
+        const a = s.charCodeAt(i), b = s.charCodeAt(i + 1) || 0, c = s.charCodeAt(i + 2) || 0;
+        if (a > 255 || b > 255 || c > 255) throw new Error('InvalidCharacterError');
+        const n = (a << 16) | (b << 8) | c;
+        out += __b64[(n >> 18) & 63] + __b64[(n >> 12) & 63] +
+          (i + 1 < s.length ? __b64[(n >> 6) & 63] : '=') +
+          (i + 2 < s.length ? __b64[n & 63] : '=');
+      }
+      return out;
+    };
+  }
+  if (typeof globalThis.atob === 'undefined') {
+    globalThis.atob = value => {
+      let out = '', bits = 0, n = 0;
+      for (const ch of String(value).replace(/\s/g, '').replace(/=+$/, '')) {
+        const v = __b64.indexOf(ch);
+        if (v < 0) throw new Error('InvalidCharacterError');
+        n = (n << 6) | v; bits += 6;
+        if (bits >= 8) { bits -= 8; out += String.fromCharCode((n >> bits) & 255); }
+      }
+      return out;
+    };
+  }
+
+  // TextEncoder / TextDecoder (UTF-8).
+  if (typeof globalThis.TextEncoder === 'undefined') {
+    globalThis.TextEncoder = class TextEncoder {
+      encode(str = '') {
+        const s = unescape(encodeURIComponent(String(str)));
+        const out = new Uint8Array(s.length);
+        for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+        return out;
+      }
+    };
+  }
+  if (typeof globalThis.TextDecoder === 'undefined') {
+    globalThis.TextDecoder = class TextDecoder {
+      constructor(label = 'utf-8') { this.encoding = String(label).toLowerCase(); }
+      decode(input) {
+        if (!input) return '';
+        const bytes = input instanceof Uint8Array
+          ? input
+          : new Uint8Array(input.buffer || input, input.byteOffset || 0, input.byteLength || input.length || 0);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        if (this.encoding === 'latin1' || this.encoding === 'iso-8859-1') return bin;
+        return decodeURIComponent(escape(bin));
+      }
+    };
+  }
+
+  // AbortController / AbortSignal.
+  if (typeof globalThis.AbortSignal === 'undefined') {
+    globalThis.AbortSignal = class AbortSignal {
+      constructor() { this.aborted = false; this.reason = undefined; this._listeners = []; }
+      addEventListener(type, fn) { if (type === 'abort' && typeof fn === 'function') this._listeners.push(fn); }
+      removeEventListener(type, fn) { if (type === 'abort') this._listeners = this._listeners.filter(l => l !== fn); }
+    };
+  }
+  if (typeof globalThis.AbortController === 'undefined') {
+    globalThis.AbortController = class AbortController {
+      constructor() { this.signal = new AbortSignal(); }
+      abort(reason) {
+        if (this.signal.aborted) return;
+        this.signal.aborted = true;
+        this.signal.reason = reason;
+        for (const fn of this.signal._listeners) {
+          try { fn({ type: 'abort' }); } catch (_) {}
+        }
+      }
+    };
+  }
+
+  // URL / URLSearchParams.
+  if (typeof globalThis.URLSearchParams === 'undefined') {
+    globalThis.URLSearchParams = class URLSearchParams {
+      constructor(init) {
+        this._pairs = [];
+        if (typeof init === 'string') {
+          init.replace(/^\?/, '').split('&').filter(Boolean).forEach(part => {
+            const idx = part.indexOf('=');
+            const k = idx >= 0 ? part.slice(0, idx) : part;
+            const v = idx >= 0 ? part.slice(idx + 1) : '';
+            this._pairs.push([decodeURIComponent(k.replace(/\+/g, ' ')), decodeURIComponent(v.replace(/\+/g, ' '))]);
+          });
+        } else if (Array.isArray(init)) {
+          init.forEach(pair => { if (pair && pair.length >= 2) this._pairs.push([String(pair[0]), String(pair[1])]); });
+        } else if (init && typeof init === 'object') {
+          Object.keys(init).forEach(k => this._pairs.push([k, String(init[k])]));
+        }
+      }
+      get(k) { const f = this._pairs.find(([key]) => key === String(k)); return f ? f[1] : null; }
+      getAll(k) { return this._pairs.filter(([key]) => key === String(k)).map(([, v]) => v); }
+      has(k) { return this._pairs.some(([key]) => key === String(k)); }
+      append(k, v) { this._pairs.push([String(k), String(v)]); }
+      set(k, v) { this.delete(k); this.append(k, v); }
+      delete(k) { this._pairs = this._pairs.filter(([key]) => key !== String(k)); }
+      keys() { return this._pairs.map(([k]) => k); }
+      values() { return this._pairs.map(([, v]) => v); }
+      entries() { return this._pairs.slice(); }
+      forEach(fn) { this._pairs.forEach(([k, v]) => fn(v, k, this)); }
+      sort() { this._pairs.sort((a, b) => a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0)); }
+      toString() { return this._pairs.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&'); }
+    };
+  }
+  if (typeof globalThis.URL === 'undefined') {
+    globalThis.URL = class URL {
+      constructor(input, base) {
+        let full = String(input);
+        if (base && !/^[a-z][a-z0-9+.-]*:\/\//i.test(full)) {
+          const b = String(base);
+          if (full.startsWith('/')) {
+            const origin = b.match(/^(https?:\/\/[^\/]+)/i);
+            full = (origin ? origin[1] : '') + full;
+          } else {
+            full = b.replace(/\/[^\/]*$/, '/') + full;
+          }
+        }
+        const m = full.match(/^([a-z][a-z0-9+.-]*:)\/\/([^\/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i);
+        if (!m) throw new TypeError('Invalid URL: ' + full);
+        this.protocol = m[1].toLowerCase();
+        this.host = m[2];
+        const hp = m[2].split(':');
+        this.hostname = hp[0];
+        this.port = hp[1] || '';
+        this.origin = this.protocol + '//' + this.host;
+        this.pathname = m[3] || '/';
+        this.search = m[4] || '';
+        this.hash = m[5] || '';
+        this.searchParams = new URLSearchParams(this.search);
+        this.href = this.origin + this.pathname + this.search + this.hash;
+      }
+      toString() { return this.href; }
+    };
+  }
+
+  // Fetch polyfill backed by cancelable JsFetchBridge.
+  const __normalizeHeaders = h => {
+    const out = {};
+    if (!h) return out;
+    if (typeof h.forEach === 'function') {
+      h.forEach((v, k) => { out[k] = String(v); });
+      return out;
+    }
+    if (Array.isArray(h)) {
+      h.forEach(pair => { if (pair && pair.length >= 2) out[pair[0]] = String(pair[1]); });
+      return out;
+    }
+    Object.keys(h).forEach(k => { if (h[k] != null) out[k] = String(h[k]); });
+    return out;
+  };
+  const __bytesToB64 = bytes => {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  };
+  const __b64ToBytes = b64 => {
+    const bin = atob(b64 || '');
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  };
+  const __normalizeBody = body => {
+    if (body === undefined || body === null) return { kind: 'none', value: '' };
+    if (typeof body === 'string') return { kind: 'text', value: body };
+    if (body instanceof ArrayBuffer) return { kind: 'base64', value: __bytesToB64(new Uint8Array(body)) };
+    if (ArrayBuffer.isView(body)) {
+      return { kind: 'base64', value: __bytesToB64(new Uint8Array(body.buffer, body.byteOffset, body.byteLength)) };
+    }
+    return { kind: 'text', value: String(body) };
+  };
+  globalThis.__nuvioFetch = async (url, options = {}) => {
+    if (options.signal && options.signal.aborted) throw new Error('AbortError: Request aborted');
+    const body = __normalizeBody(options.body);
+    const res = await sendMessage('jsFetch', JSON.stringify({
+      url: String(url),
+      method: (options.method || 'GET').toUpperCase(),
+      headers: __normalizeHeaders(options.headers),
+      bodyKind: body.kind,
+      body: body.value,
+      followRedirects: options.redirect !== 'manual',
+    }));
+    const rawHeaders = res.headers || {};
+    const headers = {
+      get: name => rawHeaders[String(name).toLowerCase()] ?? null,
+      has: name => Object.prototype.hasOwnProperty.call(rawHeaders, String(name).toLowerCase()),
+      entries: () => Object.entries(rawHeaders),
+      forEach: fn => Object.entries(rawHeaders).forEach(([k, v]) => fn(v, k, headers)),
+    };
+    return {
+      ok: Boolean(res.ok),
+      status: res.status,
+      statusText: res.statusText || '',
+      url: res.url || String(url),
+      headers,
+      text: async () => res.body || '',
+      json: async () => {
+        const text = res.body || '';
+        return text ? JSON.parse(text) : null;
+      },
+      arrayBuffer: async () => __b64ToBytes(res.bodyBase64).buffer,
+    };
+  };
+
+  // Crypto helpers backed by Dart `package:crypto`.
+  const __bytesToHex = bytes => {
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) hex += (bytes[i] & 255).toString(16).padStart(2, '0');
+    return hex;
+  };
+  const __hexToBytes = hex => {
+    const clean = String(hex || '').replace(/\s+/g, '');
+    const out = new Uint8Array(clean.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.substr(i * 2, 2), 16);
+    return out;
+  };
+  const __toBytes = input => {
+    if (input instanceof Uint8Array) return input;
+    if (input instanceof ArrayBuffer) return new Uint8Array(input);
+    if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    if (typeof input === 'string') return new TextEncoder().encode(input);
+    return new Uint8Array(0);
+  };
+  const __cryptoCall = (...args) => sendMessage('jsCrypto', JSON.stringify(args));
+
+  const __WordArray = (bytes) => ({
+    _bytes: bytes,
+    sigBytes: bytes.length,
+    toString: encoder => encoder && encoder.stringify ? encoder.stringify({ _bytes: bytes }) : __bytesToHex(bytes),
+  });
+  const __CryptoJS = {
+    enc: {
+      Hex: {
+        parse: s => __WordArray(__hexToBytes(s)),
+        stringify: wa => __bytesToHex(wa._bytes || new Uint8Array(0)),
+      },
+      Utf8: {
+        parse: s => __WordArray(new TextEncoder().encode(String(s))),
+        stringify: wa => new TextDecoder().decode(wa._bytes || new Uint8Array(0)),
+      },
+      Base64: {
+        parse: s => __WordArray(__b64ToBytes(s)),
+        stringify: wa => __bytesToB64(wa._bytes || new Uint8Array(0)),
+      },
+    },
+    lib: {
+      WordArray: {
+        create: bytes => __WordArray(__toBytes(bytes)),
+        random: n => __WordArray(__hexToBytes(__cryptoCall('randomHex', n))),
+      },
+    },
+    MD5: msg => __WordArray(__hexToBytes(__cryptoCall('digestHex', 'MD5', __bytesToHex(__toBytes(msg._bytes || msg))))),
+    SHA1: msg => __WordArray(__hexToBytes(__cryptoCall('digestHex', 'SHA1', __bytesToHex(__toBytes(msg._bytes || msg))))),
+    SHA256: msg => __WordArray(__hexToBytes(__cryptoCall('digestHex', 'SHA256', __bytesToHex(__toBytes(msg._bytes || msg))))),
+    SHA384: msg => __WordArray(__hexToBytes(__cryptoCall('digestHex', 'SHA384', __bytesToHex(__toBytes(msg._bytes || msg))))),
+    SHA512: msg => __WordArray(__hexToBytes(__cryptoCall('digestHex', 'SHA512', __bytesToHex(__toBytes(msg._bytes || msg))))),
+    HmacSHA1: (msg, key) => __WordArray(__hexToBytes(__cryptoCall('hmacHex', 'SHA1', __bytesToHex(__toBytes(key._bytes || key)), __bytesToHex(__toBytes(msg._bytes || msg))))),
+    HmacSHA256: (msg, key) => __WordArray(__hexToBytes(__cryptoCall('hmacHex', 'SHA256', __bytesToHex(__toBytes(key._bytes || key)), __bytesToHex(__toBytes(msg._bytes || msg))))),
+    HmacSHA512: (msg, key) => __WordArray(__hexToBytes(__cryptoCall('hmacHex', 'SHA512', __bytesToHex(__toBytes(key._bytes || key)), __bytesToHex(__toBytes(msg._bytes || msg))))),
+  };
+  globalThis.CryptoJS = __CryptoJS;
+
+  globalThis.crypto = {
+    getRandomValues: arr => {
+      if (!arr) return arr;
+      const len = arr.byteLength != null ? arr.byteLength : arr.length;
+      if (!len) return arr;
+      const rand = __hexToBytes(__cryptoCall('randomHex', len));
+      if (arr.buffer && arr.byteLength != null) {
+        new Uint8Array(arr.buffer, arr.byteOffset || 0, arr.byteLength).set(rand);
+      } else {
+        for (let i = 0; i < arr.length; i++) arr[i] = rand[i] || 0;
+      }
+      return arr;
+    },
+    randomUUID: () => {
+      const b = __hexToBytes(__cryptoCall('randomHex', 16));
+      b[6] = (b[6] & 0x0f) | 0x40;
+      b[8] = (b[8] & 0x3f) | 0x80;
+      const h = __bytesToHex(b);
+      return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
+    },
+    subtle: {
+      digest: async (algo, data) => {
+        const name = typeof algo === 'string' ? algo : algo.name;
+        return __hexToBytes(__cryptoCall('digestHex', name, __bytesToHex(__toBytes(data)))).buffer;
+      },
+      importKey: async (fmt, data, algo, extractable, usages) => ({
+        type: fmt === 'spki' ? 'public' : (fmt === 'pkcs8' ? 'private' : 'secret'),
+        algorithm: typeof algo === 'string' ? { name: algo } : algo,
+        extractable,
+        usages: usages || [],
+        _raw: __toBytes(data),
+      }),
+      exportKey: async (_fmt, key) => key._raw.slice().buffer,
+      sign: async (algo, key, data) => {
+        const name = (typeof algo === 'string' ? algo : algo.name).toUpperCase();
+        if (name !== 'HMAC') throw new Error('Unsupported subtle.sign algorithm: ' + name);
+        const hash = (algo && algo.hash) || (key.algorithm && key.algorithm.hash) || 'SHA-256';
+        const hashName = typeof hash === 'string' ? hash : hash.name;
+        return __hexToBytes(__cryptoCall('hmacHex', hashName, __bytesToHex(key._raw), __bytesToHex(__toBytes(data)))).buffer;
+      },
+      verify: async (algo, key, sig, data) => {
+        const expected = new Uint8Array(await globalThis.crypto.subtle.sign(algo, key, data));
+        const actual = __toBytes(sig);
+        if (expected.length !== actual.length) return false;
+        let diff = 0;
+        for (let i = 0; i < expected.length; i++) diff |= expected[i] ^ actual[i];
+        return diff === 0;
+      },
+    },
+  };
+
+  // Explicit error for unsupported WebAssembly plugins.
+  globalThis.WebAssembly = {
+    instantiate: async () => {
+      throw new Error('WebAssembly is not supported in this runtime');
+    },
+    compile: async () => {
+      throw new Error('WebAssembly is not supported in this runtime');
+    },
+  };
+})();
+''';
