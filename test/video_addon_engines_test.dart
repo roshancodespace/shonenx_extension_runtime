@@ -16,7 +16,7 @@ void main() {
       final client = MockClient((request) async {
         calls.add(request.url);
         final path = request.url.path;
-        final Map body;
+        final Map<String, dynamic> body;
         if (path.endsWith('/manifest.json')) {
           body = {
             'id': 'sample.addon',
@@ -105,8 +105,11 @@ void main() {
         expect(calls.last.pathSegments.last, 'tt123:2:3.json');
         expect(videos.first.headers['Referer'], 'https://example.org');
         expect(videos.first.subtitles.single.label, 'en');
+        expect(videos.first.subtitles.single.lang, 'en');
+        expect(videos[1].kind, StreamKind.external);
         expect(videos.last.url, endsWith('&so=2'));
-        expect(videos, hasLength(2));
+        expect(videos.where((v) => v.isPlayableDirectly), hasLength(2));
+        expect(videos, hasLength(3));
         await engine.uninstall(installed);
         expect(await engine.fetchInstalled(), isEmpty);
       } finally {
