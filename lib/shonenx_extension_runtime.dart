@@ -24,6 +24,7 @@ export 'src/engines/nuvio/nuvio_engine.dart' show NuvioEngine;
 export 'src/models/extension_source.dart';
 export 'src/models/media_models.dart';
 export 'src/models/media_type.dart';
+export 'src/models/source_capabilities.dart';
 export 'src/runtime/contracts/runtime_provider.dart';
 export 'src/runtime/contracts/runtime_registry.dart';
 export 'src/runtime/java/android_host_transport.dart';

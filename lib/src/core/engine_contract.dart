@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../models/extension_source.dart';
 import '../models/media_models.dart';
 import '../models/media_type.dart';
+import '../models/source_capabilities.dart';
 import '../services/version_comparator.dart';
 import 'cancellation.dart';
 import 'engine_context.dart';
@@ -39,6 +40,18 @@ abstract class ExtensionEngine {
 
   /// Optional [RuntimeProvider.id] required by this engine (e.g. `'jvm'`), or `null` if pure Dart.
   String? get requiredRuntimeId => null;
+
+  /// Whether this engine requires an externally provisioned runtime (such as JVM).
+  bool get requiresExternalRuntime => requiredRuntimeId == 'jvm';
+
+  /// Whether installed sources owned by this engine can be reconfigured via URL or form.
+  bool get isConfigurable => false;
+
+  /// Normalizes a user-entered repository or manifest URL for this engine.
+  String normalizeRepositoryUrl(String rawUrl) => rawUrl.trim();
+
+  /// Optional configuration URL for [source] when supported by this engine.
+  String? configurationUrl(ExtensionSource source) => null;
 
   /// Whether this engine supports the current [HostPlatform].
   bool get isSupportedOnCurrentPlatform =>
@@ -153,6 +166,18 @@ abstract class ExtensionSession {
     CancellationToken? cancellationToken,
   });
 
+  /// Returns named catalogs exposed by this source, if supported.
+  Future<List<CatalogDescriptor>> getCatalogs() async => const [];
+
+  /// Loads a page from a specific [catalog] with optional [extras].
+  Future<MediaPage> getCatalog(
+    CatalogDescriptor catalog, {
+    int page = 1,
+    Map<String, String> extras = const {},
+    CancellationToken? cancellationToken,
+  }) async =>
+      const MediaPage(items: []);
+
   /// Fetches chapter page images for manga sources.
   Future<List<PageImage>> getPageList(
     MediaEpisode episode, {
@@ -173,6 +198,30 @@ abstract class ExtensionSession {
     CancellationToken? cancellationToken,
   }) async =>
       const [];
+
+  /// Resolves streams directly from cross-ecosystem [identity] without search.
+  Future<List<VideoStream>> getStreamsForIdentity(
+    MediaIdentity identity, {
+    CancellationToken? cancellationToken,
+  }) async =>
+      const [];
+
+  /// Resolves external subtitles from an independent subtitle provider.
+  Future<List<MediaTrack>> getSubtitles(
+    MediaIdentity identity, {
+    CancellationToken? cancellationToken,
+  }) async =>
+      const [];
+
+  /// Emits a playback or library activity event when the user has explicitly
+  /// opted in for this source.
+  Future<void> emitActivityEvent(
+    ActivityEvent event, {
+    CancellationToken? cancellationToken,
+  }) async {}
+
+  /// Returns repository URLs discovered via addon catalogs, if supported.
+  Future<List<ExtensionRepository>> getAddonCatalogs() async => const [];
 
   /// Optional incremental stream of video links as extractors resolve.
   Stream<VideoStream>? getVideoStream(

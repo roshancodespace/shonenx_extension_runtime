@@ -183,6 +183,9 @@ class ExtensionFramework {
       runtimes: runtimes,
       logger: logger,
       network: network,
+      jsMaxConcurrency: config.jsMaxConcurrency,
+      jsExecutionTimeout: config.jsExecutionTimeout,
+      jsMaxResponseBytes: config.jsMaxResponseBytes,
     );
 
     final configuredEngines = config.engines.isNotEmpty
