@@ -4,6 +4,18 @@ All notable changes to **shonenx_extension_runtime** (by **RoshanCodespace** for
 
 ## [Unreleased]
 
+### Added
+- Capability, catalog, identity, and stream metadata contracts (`SourceCapabilities`, `CatalogDescriptor`, `CatalogRef`, `MediaIdentity`, `ActivityEvent`).
+- Full manifest-driven `StremioEngine` with resource/prefix routing, catalog pagination/filtering, subtitles, addon catalogs, and configuration URLs (no implicit Cinemeta fallback).
+- Isolated cancelable QuickJS host (`JsIsolationPool`), `JsFetchBridge` (cookies, redirects, byte caps, SSRF guards), `JsCryptoBridge`, and shared `HtmlDomBridge` with LRU eviction.
+- Native `NuvioEngine` JS plugin runtime with `detectAddonManifestKind`, dynamic `onSettings()`, IMDb-to-TMDB lookup caching, vendored `crypto-js@4.2.0` (MIT), `Buffer` polyfill, `require('util')`/`require('buffer')`, and `globalThis.fetch`.
+- `AddonCoordinator` & `ExtensionFramework` orchestration helpers: `resolveStreamsProgressive`, `resolveSubtitles`, `fetchCatalogRef`, `probeDirectCapabilities`, `CapabilityTestPlan`, and cached consent-gated activity event dispatch.
+- `SourceCapabilities` convenience getters (`isStreamOnly`, `requiresDirectIdentity`, `lacksMetadata`).
+- VitePress docs (`docs/engines/stremio.md`, `docs/engines/nuvio.md`) and runnable CLI example (`example/main.dart`).
+
+### Changed
+- Removed hardcoded Cinemeta fallback from `NuvioEngine`; stream-only sources now advertise `directById: true, catalog: false, search: false, metadata: false`.
+
 ## [0.2.1] - 2026-12-11
 
 ### Fixed

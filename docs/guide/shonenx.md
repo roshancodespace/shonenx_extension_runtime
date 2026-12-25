@@ -16,6 +16,18 @@ final packages = await service.framework.fetchInstalledPackages();
 await service.setSourceEnabled(packages.first.sources.first.id, false);
 
 final results = await service.searchSource(installedSource, 'Frieren');
+
+// Direct-by-ID orchestration, subtitle dedup, catalog refs, and opt-in
+// activity event consent are all managed by ExtensionFramework:
+final isStreamOnly = installedSource.capabilities.isStreamOnly;
+final ref = CatalogRef.tryParse(pinnedRefString);
+if (ref != null) {
+  final page = await service.framework.fetchCatalogRef(ref);
+}
+await for (final batch in service.framework.resolveStreamsProgressive(identity)) {
+  // Map batch.streams to app models and play as soon as the first batch arrives.
+}
+final subs = await service.framework.resolveSubtitles(identity);
 ```
 
-All ShonenX UI, Riverpod providers, and logging remain outside `shonenx_extension_runtime`.
+All ShonenX UI, Riverpod providers, metadata/ID lookup, and logging remain outside `shonenx_extension_runtime`.

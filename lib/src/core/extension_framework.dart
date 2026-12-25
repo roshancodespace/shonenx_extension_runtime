@@ -17,11 +17,15 @@ import '../engines/lnreader/lnreader_engine.dart';
 import '../engines/sora/sora_engine.dart';
 import '../engines/stremio/stremio_engine.dart';
 import '../engines/nuvio/nuvio_engine.dart';
+import '../models/media_models.dart';
 import '../models/media_type.dart';
+import '../models/source_capabilities.dart';
 import '../runtime/contracts/runtime_registry.dart';
 import '../runtime/java/jvm_runtime_provider.dart';
 import '../runtime/js/quickjs_runtime_provider.dart';
 import '../services/network_session_manager.dart';
+import 'addon_coordinator.dart';
+import 'cancellation.dart';
 import 'engine_context.dart';
 import 'engine_contract.dart';
 import 'engine_registry.dart';
@@ -582,6 +586,15 @@ class ExtensionFramework {
     );
   }
 
+  AddonCoordinator? _coordinator;
+
+  AddonCoordinator get _addonCoordinator => _coordinator ??= AddonCoordinator(
+        storage: storage,
+        logger: logger,
+        loadSources: () => fetchInstalled(includeDisabled: false),
+        openSession: openSession,
+      );
+
   /// Opens an execution session for [source].
   ExtensionSession openSession(ExtensionSource source) {
     _ensureActive();
@@ -592,10 +605,101 @@ class ExtensionFramework {
     return engine.openSession(source);
   }
 
+  /// Resolves streams concurrently across compatible direct-by-ID sources,
+  /// emitting each source's batch as soon as it completes.
+  Stream<StreamResolutionBatch> resolveStreamsProgressive(
+    MediaIdentity identity, {
+    List<ExtensionSource>? sources,
+    int maxConcurrency = 4,
+    Duration perSourceTimeout = const Duration(seconds: 25),
+    CancellationToken? cancellationToken,
+  }) {
+    _ensureActive();
+    return _addonCoordinator.resolveStreamsProgressive(
+      identity,
+      sources: sources,
+      maxConcurrency: maxConcurrency,
+      perSourceTimeout: perSourceTimeout,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Fetches and deduplicates external subtitles across compatible sources.
+  Future<List<MediaTrack>> resolveSubtitles(
+    MediaIdentity identity, {
+    List<ExtensionSource>? sources,
+    Duration perSourceTimeout = const Duration(seconds: 12),
+    CancellationToken? cancellationToken,
+  }) {
+    _ensureActive();
+    return _addonCoordinator.resolveSubtitles(
+      identity,
+      sources: sources,
+      perSourceTimeout: perSourceTimeout,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Loads a page from a persisted [CatalogRef] (`sourceId|type|catalogId`).
+  Future<MediaPage> fetchCatalogRef(
+    CatalogRef ref, {
+    int page = 1,
+    Map<String, String> extras = const {},
+    CancellationToken? cancellationToken,
+  }) {
+    _ensureActive();
+    return _addonCoordinator.fetchCatalogRef(
+      ref,
+      page: page,
+      extras: extras,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Executes capability-aware direct stream/subtitle checks for [source].
+  Future<DirectCapabilityProbeResult> probeDirectCapabilities(
+    ExtensionSource source,
+    MediaIdentity identity, {
+    CancellationToken? cancellationToken,
+  }) {
+    _ensureActive();
+    return _addonCoordinator.probeDirectCapabilities(
+      source,
+      identity,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Loads source keys granted permission to receive `player`/`library` events.
+  Future<Set<String>> loadActivityConsentKeys() {
+    _ensureActive();
+    return _addonCoordinator.loadActivityConsentKeys();
+  }
+
+  /// Returns true when [source] has explicit consent for activity events.
+  Future<bool> hasActivityConsent(ExtensionSource source) {
+    _ensureActive();
+    return _addonCoordinator.hasActivityConsent(source);
+  }
+
+  /// Grants or revokes activity-event consent for [source].
+  Future<void> setActivityConsent(ExtensionSource source, bool granted) {
+    _ensureActive();
+    return _addonCoordinator.setActivityConsent(source, granted);
+  }
+
+  /// Sends [event] only to enabled, explicitly consented sources matching its
+  /// declared capability and ID prefix.
+  Future<void> dispatchActivityEvent(ActivityEvent event) {
+    _ensureActive();
+    return _addonCoordinator.dispatchActivityEvent(event);
+  }
+
   /// Disposes all engines, runtimes, loggers, and owned HTTP clients.
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _coordinator?.clearCache();
     for (final engine in engines.all) {
       try {
         await engine.dispose();

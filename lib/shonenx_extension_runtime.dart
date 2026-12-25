@@ -4,6 +4,7 @@ library;
 export 'src/addons/addon_contract.dart';
 export 'src/addons/addon_manager.dart';
 export 'src/addons/torrserver/torrserver_addon.dart';
+export 'src/core/addon_coordinator.dart';
 export 'src/core/cancellation.dart';
 export 'src/core/engine_context.dart';
 export 'src/core/engine_contract.dart';

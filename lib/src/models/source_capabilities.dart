@@ -348,6 +348,15 @@ class SourceCapabilities {
     return identity.matchForPrefixes(prefixes) != null;
   }
 
+  /// True when a source resolves streams directly by ID without browsable catalogs or search.
+  bool get isStreamOnly => directById && !catalog && !search;
+
+  /// True when a source resolves by external ID and does not support search.
+  bool get requiresDirectIdentity => directById && !search;
+
+  /// True when a source resolves by external ID and does not supply metadata.
+  bool get lacksMetadata => directById && !metadata;
+
   factory SourceCapabilities.fromJson(Map<String, dynamic> json) {
     List<String> stringList(dynamic value) =>
         value is List ? value.whereType<String>().toList() : const [];
@@ -399,4 +408,45 @@ class SourceCapabilities {
           'resourceIdPrefixes': resourceIdPrefixes,
         if (resourceTypes.isNotEmpty) 'resourceTypes': resourceTypes,
       };
+}
+
+/// Stable reference to a specific catalog exposed by an extension source
+/// (`sourceId|type|catalogId`), suitable for persisting pinned home rows.
+class CatalogRef {
+  final String sourceId;
+  final String type;
+  final String catalogId;
+
+  const CatalogRef({
+    required this.sourceId,
+    required this.type,
+    required this.catalogId,
+  });
+
+  String encode() => '$sourceId|$type|$catalogId';
+
+  static CatalogRef? tryParse(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final parts = raw.split('|');
+    if (parts.length < 3) return null;
+    final sourceId = parts[0].trim();
+    final type = parts[1].trim();
+    final catalogId = parts.sublist(2).join('|').trim();
+    if (sourceId.isEmpty || type.isEmpty || catalogId.isEmpty) return null;
+    return CatalogRef(sourceId: sourceId, type: type, catalogId: catalogId);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CatalogRef &&
+          sourceId == other.sourceId &&
+          type == other.type &&
+          catalogId == other.catalogId;
+
+  @override
+  int get hashCode => Object.hash(sourceId, type, catalogId);
+
+  @override
+  String toString() => encode();
 }
