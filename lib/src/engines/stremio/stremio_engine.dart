@@ -456,7 +456,8 @@ class StremioSession extends ExtensionSession {
             },
           ),
     ];
-    if (type == 'movie' && episodes.isEmpty) {
+    if (episodes.isEmpty &&
+        (type == 'movie' || type == 'tv' || type == 'channel')) {
       episodes.add(
         MediaEpisode(url: key(type, id), name: detail.title, number: 1),
       );
