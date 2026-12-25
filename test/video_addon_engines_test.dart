@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shonenx_extension_runtime/shonenx_extension_runtime.dart';
-import 'package:shonenx_extension_runtime/src/engines/nuvio/nuvio_engine.dart';
 
 void main() {
   test(
@@ -134,63 +133,52 @@ void main() {
         {'id': 'disabled', 'filename': 'disabled.js', 'enabled': false},
       ],
     });
-    final source = engine
-        .parseCatalog(body, 'https://example.org/plugins/manifest.json')
-        .single;
+    final parsed = engine.parseCatalog(
+      body,
+      'https://example.org/plugins/manifest.json',
+    );
+    expect(parsed, hasLength(2));
+    final source = parsed.first;
     expect(source.mediaType, MediaType.video);
+    expect(source.isEnabled, isTrue);
     expect(
       source.packageUrl,
       'https://example.org/plugins/providers/example.js',
     );
-    expect(source.metadata['manifest']['types'], ['movie', 'series']);
+    expect(source.capabilities.supportedTypes, ['movie', 'series']);
+    expect(source.capabilities.directById, isTrue);
+    expect(source.capabilities.catalog, isFalse);
+    expect(parsed.last.isEnabled, isFalse);
     expect(engine.requiredRuntimeId, 'quickjs');
     final other = engine
         .parseCatalog(body, 'https://other.example/manifest.json')
-        .single;
+        .first;
     expect(other.id, isNot(source.id));
   });
 
-  test('NuvioSession.adaptCode isolates plugin lexical identifiers', () async {
-    final dir = await Directory.systemTemp.createTemp();
-    final client = MockClient((_) async => http.Response('', 200));
-    final framework = await ExtensionFramework.initialize(
-      config: FrameworkConfig(
-        storageDirectory: dir,
-        httpClient: client,
-        registerDefaultRuntimes: false,
-        registerDefaultAddons: false,
-      ),
+  test('detectAddonManifestKind distinguishes Nuvio plugins from Stremio addons', () {
+    expect(
+      detectAddonManifestKind(jsonEncode({'scrapers': []})),
+      AddonManifestKind.nuvio,
     );
-    try {
-      final engine = framework.engines.require('nuvio');
-      const source = ExtensionSource(
-        id: 'test',
-        engineId: 'nuvio',
-        name: 'Test',
-        mediaType: MediaType.video,
-        lang: 'en',
-        version: '1.0.0',
-        repoUrl: 'https://example.org/manifest.json',
-      );
-      final session = engine.openSession(source) as NuvioSession;
-      final wrapped = session.adaptCode(
-        "const fetch = require('node-fetch');\n"
-        'const plugin = { getStreams: id => ({ id, s: SCRAPER_SETTINGS.a, k: TMDB_API_KEY, ok: !!fetch }) };\n'
-        'module.exports = plugin;',
-      );
-      final result = await Process.run('node', [
-        '-e',
-        '$wrapped\nconst fn = extractStreamUrl;\nconsole.log(JSON.stringify(fn("1", "tv", 1, 2, {a: 1}, "k")));',
-      ]);
-      expect(result.exitCode, 0, reason: result.stderr.toString());
-      expect(
-        jsonDecode(result.stdout.toString().trim()),
-        {'id': '1', 's': 1, 'k': 'k', 'ok': true},
-      );
-    } finally {
-      await framework.dispose();
-      client.close();
-      await dir.delete(recursive: true);
-    }
+    expect(
+      detectAddonManifestKind(
+        jsonEncode([
+          {'id': 'tmpl', 'filename': 'providers/tmpl.js'},
+        ]),
+      ),
+      AddonManifestKind.nuvio,
+    );
+    expect(
+      detectAddonManifestKind(
+        jsonEncode({
+          'id': 'org.demo',
+          'name': 'Demo',
+          'version': '1.0.0',
+          'resources': ['stream'],
+        }),
+      ),
+      AddonManifestKind.stremio,
+    );
   });
 }
