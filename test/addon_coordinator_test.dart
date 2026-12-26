@@ -22,7 +22,7 @@ class _FakeSession extends ExtensionSession {
   final ExtensionSource source;
   final List<VideoStream> streams;
   final List<MediaTrack> subtitles;
-  final List<CatalogDescriptor> catalogs;
+  final List<Catalog> catalogs;
   final MediaPage catalogPage;
   final Object? streamError;
   final List<ActivityEvent> events = [];
@@ -87,11 +87,11 @@ class _FakeSession extends ExtensionSession {
   }
 
   @override
-  Future<List<CatalogDescriptor>> getCatalogs() async => catalogs;
+  Future<List<Catalog>> getCatalogs() async => catalogs;
 
   @override
   Future<MediaPage> getCatalog(
-    CatalogDescriptor catalog, {
+    Catalog catalog, {
     int page = 1,
     Map<String, String> extras = const {},
     CancellationToken? cancellationToken,
@@ -223,7 +223,7 @@ void main() {
       'cat': _FakeSession(
         source: cat,
         catalogs: const [
-          CatalogDescriptor(
+          Catalog(
             id: 'top',
             type: 'movie',
             name: 'Top Movies',
@@ -292,7 +292,7 @@ void main() {
     expect(await coordinator.hasActivityConsent(s), isFalse);
   });
 
-  test('probeDirectCapabilities respects CapabilityTestPlan', () async {
+  test('probeDirectCapabilities respects SourceTestPlan', () async {
     final s = _source(
       'stream-only',
       const SourceCapabilities(streams: true, directById: true),
@@ -311,7 +311,7 @@ void main() {
       openSession: (_) => session,
     );
 
-    final plan = CapabilityTestPlan.forSource(s);
+    final plan = SourceTestPlan.forSource(s);
     expect(plan.runSearch, isFalse);
     expect(plan.runStreamsDirect, isTrue);
     expect(plan.runSubtitlesDirect, isFalse);

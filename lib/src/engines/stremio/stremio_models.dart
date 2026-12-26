@@ -101,7 +101,7 @@ class StremioCatalog {
   final String id;
   final String type;
   final String name;
-  final List<CatalogExtra> extras;
+  final List<CatalogParam> extras;
 
   const StremioCatalog({
     required this.id,
@@ -116,13 +116,13 @@ class StremioCatalog {
       extras.any((e) => e.name == 'date');
 
   factory StremioCatalog.fromJson(Map<dynamic, dynamic> raw) {
-    final extras = <CatalogExtra>[];
+    final extras = <CatalogParam>[];
     if (raw['extra'] is List) {
       for (final entry in mapList(raw['extra'])) {
         final name = entry['name']?.toString() ?? '';
         if (name.isEmpty) continue;
         extras.add(
-          CatalogExtra(
+          CatalogParam(
             name: name,
             isRequired: entry['isRequired'] == true,
             options: stringList(entry['options']),
@@ -139,7 +139,7 @@ class StremioCatalog {
       };
       for (final name in supported) {
         extras.add(
-          CatalogExtra(
+          CatalogParam(
             name: name,
             isRequired: required.contains(name),
             options: name == 'genre' ? stringList(raw['genres']) : const [],
@@ -157,11 +157,11 @@ class StremioCatalog {
     );
   }
 
-  CatalogDescriptor toDescriptor(
+  Catalog toCatalog(
     String sourceId,
     StremioBehaviorHints hints,
   ) =>
-      CatalogDescriptor(
+      Catalog(
         id: id,
         type: type,
         name: name,
@@ -297,7 +297,7 @@ class StremioManifest {
   }
 
   bool _extrasSupported(StremioCatalog catalog, Map<String, String> values) {
-    final descriptor = catalog.toDescriptor('', behaviorHints);
+    final descriptor = catalog.toCatalog('', behaviorHints);
     return descriptor.supportsExtras(values);
   }
 
@@ -340,6 +340,6 @@ class StremioManifest {
     );
   }
 
-  List<CatalogDescriptor> toCatalogDescriptors(String sourceId) =>
-      [for (final c in catalogs) c.toDescriptor(sourceId, behaviorHints)];
+  List<Catalog> toCatalogs(String sourceId) =>
+      [for (final c in catalogs) c.toCatalog(sourceId, behaviorHints)];
 }

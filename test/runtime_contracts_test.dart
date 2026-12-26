@@ -75,27 +75,27 @@ void main() {
     expect(caps.subtitles, isFalse);
   });
 
-  test('CatalogDescriptor validates required extras and browse defaults', () {
-    const searchOnly = CatalogDescriptor(
+  test('Catalog validates required extras and browse defaults', () {
+    const searchOnly = Catalog(
       id: 'search_cat',
       type: 'movie',
       name: 'Search',
       sourceId: 's',
-      extras: [CatalogExtra(name: 'search', isRequired: true)],
+      extras: [CatalogParam(name: 'search', isRequired: true)],
     );
     expect(searchOnly.searchRequired, isTrue);
     expect(searchOnly.defaultBrowseExtras(), isNull);
     expect(searchOnly.supportsExtras({'search': 'dune'}), isTrue);
     expect(searchOnly.supportsExtras({}), isFalse);
 
-    const genreRequired = CatalogDescriptor(
+    const genreRequired = Catalog(
       id: 'top',
       type: 'movie',
       name: 'Top',
       sourceId: 's',
       extras: [
-        CatalogExtra(name: 'genre', isRequired: true, options: ['Action', 'Drama']),
-        CatalogExtra(name: 'skip'),
+        CatalogParam(name: 'genre', isRequired: true, options: ['Action', 'Drama']),
+        CatalogParam(name: 'skip'),
       ],
     );
     expect(genreRequired.defaultBrowseExtras(), {'genre': 'Action'});

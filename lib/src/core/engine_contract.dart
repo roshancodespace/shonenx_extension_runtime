@@ -167,11 +167,11 @@ abstract class ExtensionSession {
   });
 
   /// Returns named catalogs exposed by this source, if supported.
-  Future<List<CatalogDescriptor>> getCatalogs() async => const [];
+  Future<List<Catalog>> getCatalogs() async => const [];
 
   /// Loads a page from a specific [catalog] with optional [extras].
   Future<MediaPage> getCatalog(
-    CatalogDescriptor catalog, {
+    Catalog catalog, {
     int page = 1,
     Map<String, String> extras = const {},
     CancellationToken? cancellationToken,

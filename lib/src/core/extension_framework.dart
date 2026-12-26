@@ -657,7 +657,7 @@ class ExtensionFramework {
   }
 
   /// Executes capability-aware direct stream/subtitle checks for [source].
-  Future<DirectCapabilityProbeResult> probeDirectCapabilities(
+  Future<DirectTestResult> probeDirectCapabilities(
     ExtensionSource source,
     MediaIdentity identity, {
     CancellationToken? cancellationToken,
