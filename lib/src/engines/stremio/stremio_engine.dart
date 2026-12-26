@@ -269,12 +269,12 @@ class StremioSession extends ExtensionSession {
   }
 
   @override
-  Future<List<CatalogDescriptor>> getCatalogs() async =>
-      manifest.toCatalogDescriptors(source.id);
+  Future<List<Catalog>> getCatalogs() async =>
+      manifest.toCatalogs(source.id);
 
   @override
   Future<MediaPage> getCatalog(
-    CatalogDescriptor catalog, {
+    Catalog catalog, {
     int page = 1,
     Map<String, String> extras = const {},
     CancellationToken? cancellationToken,
@@ -340,7 +340,7 @@ class StremioSession extends ExtensionSession {
 
     for (final entry in grouped.entries) {
       final candidates = entry.value.where((c) {
-        final descriptor = c.toDescriptor(source.id, manifest.behaviorHints);
+        final descriptor = c.toCatalog(source.id, manifest.behaviorHints);
         if (isSearch) {
           return descriptor.supportsSearch &&
               descriptor.extras
@@ -353,7 +353,7 @@ class StremioSession extends ExtensionSession {
       if (candidates.isEmpty) continue;
 
       final chosen = candidates[latest && candidates.length > 1 ? 1 : 0];
-      final descriptor = chosen.toDescriptor(source.id, manifest.behaviorHints);
+      final descriptor = chosen.toCatalog(source.id, manifest.behaviorHints);
       final extras = <String, String>{
         if (isSearch) 'search': query,
         if (!isSearch) ...?descriptor.defaultBrowseExtras(),

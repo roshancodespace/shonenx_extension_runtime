@@ -14,6 +14,7 @@ All notable changes to **shonenx_extension_runtime** (by **RoshanCodespace** for
 - VitePress docs (`docs/engines/stremio.md`, `docs/engines/nuvio.md`) and runnable CLI example (`example/main.dart`).
 
 ### Changed
+- Simplified catalog and source test model names; kept compatibility aliases.
 - Removed hardcoded Cinemeta fallback from `NuvioEngine`; stream-only sources now advertise `directById: true, catalog: false, search: false, metadata: false`.
 
 ## [0.2.1] - 2026-12-11

@@ -32,7 +32,7 @@
 - `source.sourceGroupKey`, `source.uniqueKey`, `source.packageName`, `source.packageKey`
 - `source.capabilities` (`SourceCapabilities`): `catalog`, `search`, `metadata`, `streams`, `subtitles`, `directById`, `isStreamOnly`, `requiresDirectIdentity`, `lacksMetadata`, `supportsIdentity(resource, identity)`
 - `CatalogRef`: `sourceId`, `type`, `catalogId`, `encode()`, `CatalogRef.tryParse(raw)`
-- `CapabilityTestPlan.forSource(source)`: `runSearch`, `runMetadata`, `runStreamsDirect`, `runSubtitlesDirect`
+- `SourceTestPlan.forSource(source)`: `runSearch`, `runMetadata`, `runStreamsDirect`, `runSubtitlesDirect`
 - `ExtensionSourceGroup`: `key`, `name`, `primarySource`, `sources`, `languages`, `isMultiLanguage`, `isMultiSource`, `enabledCount`, `enabledSources`
 - `source.displayLang`, `source.isEnabled`
 - `ExtensionPackage`: `sources`, `enabledSources`, `enabledCount`, `isMultiSource`
@@ -42,7 +42,7 @@
 - `getLatest(int page, {CancellationToken? cancellationToken})`
 - `search(String query, int page, {List<dynamic> filters, CancellationToken? cancellationToken})`
 - `getDetail(MediaItem item, {CancellationToken? cancellationToken})`
-- `getCatalogs()`, `getCatalog(CatalogDescriptor catalog, {int page = 1, Map<String, String> extras, CancellationToken? cancellationToken})`
+- `getCatalogs()`, `getCatalog(Catalog catalog, {int page = 1, Map<String, String> extras, CancellationToken? cancellationToken})`
 - `getPageList(MediaEpisode episode, {CancellationToken? cancellationToken})`
 - `getVideoList(MediaEpisode episode, {CancellationToken? cancellationToken})`
 - `getStreamsForIdentity(MediaIdentity identity, {CancellationToken? cancellationToken})`

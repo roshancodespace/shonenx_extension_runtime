@@ -1,18 +1,18 @@
 /// Extra filter or query parameter declared by a source catalog.
-class CatalogExtra {
+class CatalogParam {
   final String name;
   final bool isRequired;
   final List<String> options;
   final int? optionsLimit;
 
-  const CatalogExtra({
+  const CatalogParam({
     required this.name,
     this.isRequired = false,
     this.options = const [],
     this.optionsLimit,
   });
 
-  factory CatalogExtra.fromJson(Map<String, dynamic> json) => CatalogExtra(
+  factory CatalogParam.fromJson(Map<String, dynamic> json) => CatalogParam(
         name: json['name']?.toString() ?? '',
         isRequired: json['isRequired'] == true,
         options: (json['options'] is List)
@@ -29,17 +29,16 @@ class CatalogExtra {
       };
 }
 
-/// Describes a browsable or searchable catalog exposed by an extension source.
-class CatalogDescriptor {
+class Catalog {
   final String id;
   final String type;
   final String name;
   final String sourceId;
-  final List<CatalogExtra> extras;
+  final List<CatalogParam> extras;
   final int skipStep;
   final bool isEpgGuide;
 
-  const CatalogDescriptor({
+  const Catalog({
     required this.id,
     required this.type,
     required this.name,
@@ -76,8 +75,8 @@ class CatalogDescriptor {
     return defaults;
   }
 
-  factory CatalogDescriptor.fromJson(Map<String, dynamic> json) =>
-      CatalogDescriptor(
+  factory Catalog.fromJson(Map<String, dynamic> json) =>
+      Catalog(
         id: json['id']?.toString() ?? '',
         type: json['type']?.toString() ?? '',
         name: json['name']?.toString() ?? json['id']?.toString() ?? '',
@@ -85,7 +84,7 @@ class CatalogDescriptor {
         extras: (json['extras'] is List)
             ? (json['extras'] as List)
                 .whereType<Map<dynamic, dynamic>>()
-                .map((e) => CatalogExtra.fromJson(Map<String, dynamic>.from(e)))
+                .map((e) => CatalogParam.fromJson(Map<String, dynamic>.from(e)))
                 .toList()
             : const [],
         skipStep: int.tryParse('${json['skipStep']}') ?? 100,
@@ -102,6 +101,9 @@ class CatalogDescriptor {
         if (isEpgGuide) 'isEpgGuide': true,
       };
 }
+
+typedef CatalogDescriptor = Catalog;
+typedef CatalogExtra = CatalogParam;
 
 /// Cross-ecosystem media identity for direct stream and subtitle resolution
 /// without performing a catalog search.

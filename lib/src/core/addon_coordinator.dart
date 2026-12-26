@@ -24,23 +24,22 @@ class StreamResolutionBatch {
   bool get hasError => error != null;
 }
 
-/// Describes which capability checks apply to a source in a test workbench.
-class CapabilityTestPlan {
+class SourceTestPlan {
   final bool runSearch;
   final bool runMetadata;
   final bool runStreamsDirect;
   final bool runSubtitlesDirect;
 
-  const CapabilityTestPlan({
+  const SourceTestPlan({
     required this.runSearch,
     required this.runMetadata,
     required this.runStreamsDirect,
     required this.runSubtitlesDirect,
   });
 
-  factory CapabilityTestPlan.forSource(ExtensionSource source) {
+  factory SourceTestPlan.forSource(ExtensionSource source) {
     final caps = source.capabilities;
-    return CapabilityTestPlan(
+    return SourceTestPlan(
       runSearch: caps.search || caps.catalog,
       runMetadata: caps.metadata,
       runStreamsDirect: caps.directById && caps.streams,
@@ -49,16 +48,18 @@ class CapabilityTestPlan {
   }
 }
 
-/// Counts returned by [AddonCoordinator.probeDirectCapabilities].
-class DirectCapabilityProbeResult {
+class DirectTestResult {
   final int streamCount;
   final int subtitleCount;
 
-  const DirectCapabilityProbeResult({
+  const DirectTestResult({
     required this.streamCount,
     required this.subtitleCount,
   });
 }
+
+typedef CapabilityTestPlan = SourceTestPlan;
+typedef DirectCapabilityProbeResult = DirectTestResult;
 
 /// Coordinates cross-source addon operations so host apps stay thin:
 /// progressive stream lookup, subtitle aggregation, catalog ref fetches,
@@ -247,13 +248,13 @@ class AddonCoordinator {
     }
   }
 
-  /// Runs direct ID-based stream/subtitle checks based on [CapabilityTestPlan].
-  Future<DirectCapabilityProbeResult> probeDirectCapabilities(
+  /// Runs direct ID-based stream/subtitle checks based on [SourceTestPlan].
+  Future<DirectTestResult> probeDirectCapabilities(
     ExtensionSource source,
     MediaIdentity identity, {
     CancellationToken? cancellationToken,
   }) async {
-    final plan = CapabilityTestPlan.forSource(source);
+    final plan = SourceTestPlan.forSource(source);
     final session = _openSession(source);
     try {
       var streamCount = 0;
@@ -272,7 +273,7 @@ class AddonCoordinator {
         );
         subtitleCount = subtitles.length;
       }
-      return DirectCapabilityProbeResult(
+      return DirectTestResult(
         streamCount: streamCount,
         subtitleCount: subtitleCount,
       );
