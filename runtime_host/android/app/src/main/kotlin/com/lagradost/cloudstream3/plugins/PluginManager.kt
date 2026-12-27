@@ -31,7 +31,8 @@ object PluginManager {
     
     private val httpClient: OkHttpClient by lazy { OkHttpClient() }
 
-    var plugins: MutableMap<String, BasePlugin> = mutableMapOf()
+    var plugins: MutableMap<String, BasePlugin> = java.util.concurrent.ConcurrentHashMap()
+    private val loadedFiles = mutableMapOf<String, Pair<Long, Long>>()
 
     val urlPlugins = lazy {
         getPluginsOnline().map { it.internalName }
@@ -145,18 +146,26 @@ object PluginManager {
         }
     }
 
-    suspend fun loadPlugin(context: Context, file: File): Boolean {
+    suspend fun loadPlugin(context: Context, file: File): Boolean = loadPluginLocked(context, file)
+
+    @Synchronized
+    private fun loadPluginLocked(context: Context, file: File): Boolean {
         if (!file.exists()) {
             Log.w(PLUGIN_TAG, "Plugin file ${file.absolutePath} does not exist.")
             return false
         }
         val filePath = file.absolutePath
+        val stamp = file.lastModified() to file.length()
 
         val pluginData = getPluginsOnline().firstOrNull { it.filePath == filePath }
         if (pluginData?.isDisabled == true || pluginData?.isDownloaded == false) {
             Log.w(PLUGIN_TAG, "Plugin ${file.absolutePath} is disabled or not fully downloaded.")
+            unloadPlugin(filePath)
             return false
         }
+
+        if (plugins.containsKey(filePath) && loadedFiles[filePath] == stamp) return true
+        unloadPlugin(filePath)
 
         try {
             Log.i(PLUGIN_TAG, "Loading plugin from ${file.absolutePath}")
@@ -241,23 +250,40 @@ object PluginManager {
                 )
             }
 
+            loadedFiles[filePath] = stamp
             return true
 
         } catch (e: Exception) {
             Log.e(PLUGIN_TAG, "Error loading plugin ${file.absolutePath}", e)
             return false
+        } catch (e: LinkageError) {
+            Log.e(PLUGIN_TAG, "Error linking plugin ${file.absolutePath}", e)
+            return false
+        } finally {
+            if (loadedFiles[filePath] != stamp) unloadPlugin(filePath)
         }
     }
 
+    @Synchronized
     fun unloadPlugin(filePath: String) {
-        val plugin = plugins[filePath]
-        if (plugin != null) {
+        loadedFiles.remove(filePath)
+        val plugin = plugins.remove(filePath) ?: return
+        try {
             plugin.beforeUnload()
+        } catch (e: Exception) {
+            Log.e(PLUGIN_TAG, "Error unloading plugin $filePath", e)
+        } catch (e: LinkageError) {
+            Log.e(PLUGIN_TAG, "Error unloading plugin $filePath", e)
+        } finally {
             APIHolder.allProviders.removeIf { it.sourcePlugin == filePath }
             APIHolder.apis.removeIf { it.sourcePlugin == filePath }
-            // Remove extractor apis
             com.lagradost.cloudstream3.utils.extractorApis.removeIf { it.sourcePlugin == filePath }
-            plugins.remove(filePath)
+            com.lagradost.cloudstream3.actions.VideoClickActionHolder.allVideoClickActions
+                .removeIf { it.sourcePlugin == filePath }
+            if (plugin is Plugin) {
+                plugin.resources = null
+                plugin.openSettings = null
+            }
             Log.i(PLUGIN_TAG, "Unloaded plugin from $filePath")
         }
     }

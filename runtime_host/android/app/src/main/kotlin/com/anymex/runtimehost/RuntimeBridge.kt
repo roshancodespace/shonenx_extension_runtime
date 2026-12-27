@@ -40,6 +40,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import uy.kohesive.injekt.Injekt
@@ -60,8 +62,12 @@ object RuntimeBridge {
     private var initialized = false
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val csPathRegistry = mutableMapOf<String, String>() 
-    private val csMetadataRegistry = mutableMapOf<String, ProviderMetadata>() 
+    private val requestGate = Semaphore(3)
+
+    private fun <T> requestAsync(block: suspend CoroutineScope.() -> T) =
+        scope.async { requestGate.withPermit { block() } }
+    private val csPathRegistry = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val csMetadataRegistry = java.util.concurrent.ConcurrentHashMap<String, ProviderMetadata>()
     private val aniyomiPathRegistry = mutableMapOf<String, String>() 
     private val aniyomiIsAnimeRegistry = mutableMapOf<String, Boolean>() 
     private val activeRequests = java.util.concurrent.ConcurrentHashMap<String, Job>() 
@@ -96,11 +102,12 @@ object RuntimeBridge {
         }
 
         try {
+            val appContext = context.applicationContext
             Injekt.addSingletonFactory<android.app.Application> {
-                context.applicationContext as android.app.Application
+                appContext as android.app.Application
             }
-            eu.kanade.tachiyomi.network.NetworkHelper.initUserAgent(context.applicationContext)
-            Injekt.addSingletonFactory { NetworkHelper(context.applicationContext) }
+            eu.kanade.tachiyomi.network.NetworkHelper.initUserAgent(appContext)
+            Injekt.addSingletonFactory { NetworkHelper(appContext) }
             Injekt.addSingletonFactory { Injekt.get<NetworkHelper>().client }
             Injekt.addSingletonFactory {
                 Json {
@@ -165,7 +172,7 @@ object RuntimeBridge {
         val job = activeRequests[token] ?: return false
         Log.i(TAG, "Cancelling network request for token: $token")
         job.cancel()
-        activeRequests.remove(token)
+        activeRequests.remove(token, job)
         return true
     }
 
@@ -192,8 +199,10 @@ object RuntimeBridge {
         }
     }
 
+    @Synchronized
     fun getInstalledAnimeExtensions(context: Context, path: String? = null): List<Map<String, Any?>> {
         val extensions = extensionManager(context).fetchInstalledAnimeExtensions(path)
+        sourceMethodsCache.keys.removeIf { it.endsWith("-true") }
         
         extensions.forEach { ext ->
             ext.sources.forEach { source ->
@@ -228,8 +237,10 @@ object RuntimeBridge {
         }
     }
 
+    @Synchronized
     fun getInstalledMangaExtensions(context: Context, path: String? = null): List<Map<String, Any?>> {
         val extensions = extensionManager(context).fetchInstalledMangaExtensions(path)
+        sourceMethodsCache.keys.removeIf { it.endsWith("-false") }
         
         extensions.forEach { ext ->
             ext.sources.forEach { source ->
@@ -274,7 +285,7 @@ object RuntimeBridge {
         parameters: Map<String, Any?>? = null,
     ): Map<String, Any?> {
         val token = parameters?.get("token") as? String
-        val job = scope.async {
+        val job = requestAsync {
             val m = media(context, sourceId, isAnime)
             m.parameters = parameters
             val res = m.getPopular(page)
@@ -284,7 +295,7 @@ object RuntimeBridge {
         return try {
             runBlocking { job.await() }
         } finally {
-            if (token != null) activeRequests.remove(token)
+            if (token != null) activeRequests.remove(token, job)
         }
     }
 
@@ -298,7 +309,7 @@ object RuntimeBridge {
         parameters: Map<String, Any?>? = null,
     ): Map<String, Any?> {
         val token = parameters?.get("token") as? String
-        val job = scope.async {
+        val job = requestAsync {
             val m = media(context, sourceId, isAnime)
             m.parameters = parameters
             val res = m.getLatestUpdates(page)
@@ -308,7 +319,7 @@ object RuntimeBridge {
         return try {
             runBlocking { job.await() }
         } finally {
-            if (token != null) activeRequests.remove(token)
+            if (token != null) activeRequests.remove(token, job)
         }
     }
 
@@ -324,7 +335,7 @@ object RuntimeBridge {
         parameters: Map<String, Any?>? = null,
     ): Map<String, Any?> {
         val token = parameters?.get("token") as? String
-        val job = scope.async {
+        val job = requestAsync {
             val m = media(context, sourceId, isAnime)
             val combinedParams = parameters?.toMutableMap() ?: mutableMapOf()
             if (filters != null) {
@@ -338,7 +349,7 @@ object RuntimeBridge {
         return try {
             runBlocking { job.await() }
         } finally {
-            if (token != null) activeRequests.remove(token)
+            if (token != null) activeRequests.remove(token, job)
         }
     }
 
@@ -462,7 +473,7 @@ object RuntimeBridge {
         parameters: Map<String, Any?>? = null,
     ): Map<String, Any?> {
         val token = parameters?.get("token") as? String
-        val job = scope.async {
+        val job = requestAsync {
             val m = media(context, sourceId, isAnime)
             m.parameters = parameters
             val rawUrl = mediaMap["url"] as? String ?: ""
@@ -518,7 +529,7 @@ object RuntimeBridge {
         return try {
             runBlocking { job.await() }
         } finally {
-            if (token != null) activeRequests.remove(token)
+            if (token != null) activeRequests.remove(token, job)
         }
     }
 
@@ -532,7 +543,7 @@ object RuntimeBridge {
         parameters: Map<String, Any?>? = null,
     ): List<Map<String, Any?>> {
         val token = parameters?.get("token") as? String
-        val job = scope.async {
+        val job = requestAsync {
             val m = media(context, sourceId, isAnime)
             m.parameters = parameters
             val rawEpisodeUrl = episodeMap["url"] as? String ?: ""
@@ -548,7 +559,7 @@ object RuntimeBridge {
         return try {
             runBlocking { job.await() }
         } finally {
-            if (token != null) activeRequests.remove(token)
+            if (token != null) activeRequests.remove(token, job)
         }
     }
 
@@ -625,7 +636,7 @@ object RuntimeBridge {
         parameters: Map<String, Any?>? = null,
     ): List<Map<String, Any?>> {
         val token = parameters?.get("token") as? String
-        val job = scope.async {
+        val job = requestAsync {
             val m = media(context, sourceId, isAnime)
             m.parameters = parameters
             val rawChapterUrl = chapterMap["url"] as? String ?: ""
@@ -719,7 +730,7 @@ object RuntimeBridge {
         return try {
             runBlocking { job.await() }
         } finally {
-            if (token != null) activeRequests.remove(token)
+            if (token != null) activeRequests.remove(token, job)
         }
     }
 
@@ -891,6 +902,7 @@ object RuntimeBridge {
         true
     }
 
+    @Synchronized
     fun csLoadPlugin(context: Context, path: String): Boolean {
         val file = File(path)
         if (!file.exists()) {
@@ -900,14 +912,17 @@ object RuntimeBridge {
         
         return runBlocking {
             val success = PluginManager.loadPlugin(context, file)
+            csMetadataRegistry.entries.removeIf { it.value.sourcePlugin == file.absolutePath }
+            csPathRegistry.entries.removeIf { it.value == file.absolutePath }
             if (success) {
                 val pluginData = PluginManager.getPluginsOnline()
-                APIHolder.apis.forEach { provider ->
-                    if (provider.sourcePlugin == path || provider.sourcePlugin?.contains(file.name) == true) {
+                val providers = synchronized(APIHolder.apis) { APIHolder.apis.toList() }
+                providers.forEach { provider ->
+                    if (provider.sourcePlugin == file.absolutePath) {
                         val data = pluginData.firstOrNull { it.filePath == provider.sourcePlugin }
-                        val pluginInstance = PluginManager.plugins[provider.sourcePlugin]
+                        val pluginInstance = provider.sourcePlugin?.let { PluginManager.plugins[it] }
                         val hasSettings = (pluginInstance as? com.lagradost.cloudstream3.plugins.Plugin)?.openSettings != null
-                        csPathRegistry[provider.name] = path
+                        csPathRegistry[provider.name] = file.absolutePath
                         csMetadataRegistry[provider.name] = ProviderMetadata(
                             id = provider.name,
                             name = provider.name,
@@ -926,6 +941,7 @@ object RuntimeBridge {
         }
     }
 
+    @Synchronized
     fun csUnloadPlugin(apiName: String): Boolean {
         val trimmed = apiName.trim()
         if (trimmed.isEmpty()) return false
@@ -953,40 +969,21 @@ object RuntimeBridge {
             ?: metaPath
             ?: registryPath
             ?: trimmed
-        val fileName = pluginPath.substringAfterLast("/").substringAfterLast("\\")
-
-        fun matchesPath(path: String?): Boolean {
-            if (path.isNullOrBlank()) return false
-            return path.equals(pluginPath, ignoreCase = true) ||
-                path.endsWith(pluginPath, ignoreCase = true) ||
-                (fileName.length > 3 && path.endsWith(fileName, ignoreCase = true))
-        }
-
-        Log.i(TAG, "Attempting to unload plugin: $trimmed (path: $pluginPath)")
-
-        var removedCount = 0
-        synchronized(APIHolder.apis) {
-            val before = APIHolder.apis.size
-            APIHolder.apis.removeIf { matchesName(it.name) || matchesPath(it.sourcePlugin) }
-            removedCount = before - APIHolder.apis.size
-        }
-        synchronized(APIHolder.allProviders) {
-            APIHolder.allProviders.removeIf { matchesName(it.name) || matchesPath(it.sourcePlugin) }
-        }
-
-        csMetadataRegistry.entries.removeIf { (key, meta) ->
-            matchesName(key) || matchesName(meta.name) || matchesName(meta.id) || matchesPath(meta.sourcePlugin)
-        }
-        csPathRegistry.entries.removeIf { (key, path) ->
-            matchesName(key) || matchesPath(path)
-        }
+        if (!PluginManager.plugins.containsKey(pluginPath)) return false
 
         PluginManager.unloadPlugin(pluginPath)
-        Log.i(TAG, "Unloaded $removedCount providers for plugin: $trimmed")
+        csMetadataRegistry.entries.removeIf { it.value.sourcePlugin == pluginPath }
+        csPathRegistry.entries.removeIf { it.value == pluginPath }
         return true
     }
 
+    @Synchronized
     fun csGetRegisteredProviders(): List<Map<String, Any?>> {
+        PluginManager.plugins.keys.filterNot { File(it).exists() }.forEach { path ->
+            PluginManager.unloadPlugin(path)
+            csMetadataRegistry.entries.removeIf { it.value.sourcePlugin == path }
+            csPathRegistry.entries.removeIf { it.value == path }
+        }
         return csMetadataRegistry.values.map { provider ->
             mapOf(
                 "id" to provider.name,
@@ -1032,7 +1029,7 @@ object RuntimeBridge {
 
     fun csOpenSettings(context: Context, pluginName: String): Boolean {
         val meta = csMetadataRegistry[pluginName] ?: return false
-        val pluginInstance = PluginManager.plugins[meta.sourcePlugin]
+        val pluginInstance = meta.sourcePlugin?.let { PluginManager.plugins[it] }
         val plugin = pluginInstance as? com.lagradost.cloudstream3.plugins.Plugin ?: return false
         val openSettingsFn = plugin.openSettings ?: return false
 
@@ -1066,13 +1063,14 @@ object RuntimeBridge {
         parameters: Map<String, Any?>? = null,
     ): Map<String, Any?> {
         val token = parameters?.get("token") as? String
-        val job = scope.async {
+        val job = requestAsync {
             if (apiName != null) {
-                val provider = APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) }
-                    ?: return@async mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
+                val provider = synchronized(APIHolder.apis) { APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) } }
+                    ?: return@requestAsync mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
                 com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider).search(query, page)
             } else {
-                val allItems = APIHolder.apis.flatMap { provider ->
+                val providers = synchronized(APIHolder.apis) { APIHolder.apis.toList() }
+                val allItems = providers.flatMap { provider ->
                     @Suppress("UNCHECKED_CAST")
                     com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider)
                         .search(query, page)["list"] as? List<Map<String, Any?>> ?: emptyList()
@@ -1084,7 +1082,7 @@ object RuntimeBridge {
         return try {
             runBlocking { job.await() }
         } finally {
-            if (token != null) activeRequests.remove(token)
+            if (token != null) activeRequests.remove(token, job)
         }
     }
 
@@ -1097,12 +1095,13 @@ object RuntimeBridge {
         parameters: Map<String, Any?>? = null,
     ): Map<String, Any?> {
         val token = parameters?.get("token") as? String
-        val job = scope.async {
+        val job = requestAsync {
             try {
-                val provider = APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) }
-                    ?: return@async mapOf("title" to null, "url" to url, "error" to "Provider not found")
+                val provider = synchronized(APIHolder.apis) { APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) } }
+                    ?: return@requestAsync mapOf("title" to null, "url" to url, "error" to "Provider not found")
                 com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider).getDetails(url) ?: emptyMap()
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.e(TAG, "csGetDetail failed: ${e.message}")
                 mapOf("title" to null, "url" to url, "error" to e.message)
             }
@@ -1111,7 +1110,7 @@ object RuntimeBridge {
         return try {
             runBlocking { job.await() }
         } finally {
-            if (token != null) activeRequests.remove(token)
+            if (token != null) activeRequests.remove(token, job)
         }
     }
 
@@ -1124,8 +1123,8 @@ object RuntimeBridge {
         parameters: Map<String, Any?>? = null,
     ): List<Map<String, Any?>> {
         val token = parameters?.get("token") as? String
-        val job = scope.async {
-            val provider = APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) }
+        val job = requestAsync {
+            val provider = synchronized(APIHolder.apis) { APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) } }
                 ?: throw IllegalArgumentException("Provider '$apiName' not found")
             com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider).loadLinks(url)
         }
@@ -1133,7 +1132,7 @@ object RuntimeBridge {
         return try {
             runBlocking { job.await() }
         } finally {
-            if (token != null) activeRequests.remove(token)
+            if (token != null) activeRequests.remove(token, job)
         }
     }
 
@@ -1152,21 +1151,21 @@ object RuntimeBridge {
 
         try {
             runBlocking(extractionJob + kotlinx.coroutines.Dispatchers.IO) {
-                val provider = APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) }
-                    ?: throw IllegalArgumentException("Provider '$apiName' not found")
-                
-                com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider)
-                    .loadLinksStream(url, onLinkFound)
+                requestGate.withPermit {
+                    val provider = synchronized(APIHolder.apis) { APIHolder.apis.find { it.name.equals(apiName, ignoreCase = true) } }
+                        ?: throw IllegalArgumentException("Provider '$apiName' not found")
+                    com.anymex.runtimehost.cloudstream.CloudStreamSourceMethods(provider)
+                        .loadLinksStream(url, onLinkFound)
+                }
             }
         } catch (e: Exception) {
             if (e !is kotlinx.coroutines.CancellationException) {
                 Log.e("RuntimeBridge", "Extraction error: ${e.message}")
             }
         } finally {
-            if (token != null) activeRequests.remove(token)
+            extractionJob.complete()
+            if (token != null) activeRequests.remove(token, extractionJob)
         }
-        
-        System.gc()
     }
 
     @JvmStatic
@@ -1196,7 +1195,9 @@ object RuntimeBridge {
     @JvmOverloads
     fun kotatsuGetPopular(context: Context, sourceId: String, page: Int): Map<String, Any?> {
         return runBlocking {
-            com.anymex.runtimehost.kotatsu.KotatsuExtensionLoader.getPopular(sourceId, page)
+            requestGate.withPermit {
+                com.anymex.runtimehost.kotatsu.KotatsuExtensionLoader.getPopular(sourceId, page)
+            }
         }
     }
 
@@ -1204,7 +1205,9 @@ object RuntimeBridge {
     @JvmOverloads
     fun kotatsuGetLatestUpdates(context: Context, sourceId: String, page: Int): Map<String, Any?> {
         return runBlocking {
-            com.anymex.runtimehost.kotatsu.KotatsuExtensionLoader.getLatestUpdates(sourceId, page)
+            requestGate.withPermit {
+                com.anymex.runtimehost.kotatsu.KotatsuExtensionLoader.getLatestUpdates(sourceId, page)
+            }
         }
     }
 
@@ -1212,7 +1215,9 @@ object RuntimeBridge {
     @JvmOverloads
     fun kotatsuSearch(context: Context, sourceId: String, query: String, page: Int): Map<String, Any?> {
         return runBlocking {
-            com.anymex.runtimehost.kotatsu.KotatsuExtensionLoader.search(sourceId, query, page)
+            requestGate.withPermit {
+                com.anymex.runtimehost.kotatsu.KotatsuExtensionLoader.search(sourceId, query, page)
+            }
         }
     }
 
@@ -1220,7 +1225,9 @@ object RuntimeBridge {
     @JvmOverloads
     fun kotatsuGetDetail(context: Context, sourceId: String, url: String, title: String, cover: String): Map<String, Any?> {
         return runBlocking {
-            com.anymex.runtimehost.kotatsu.KotatsuExtensionLoader.getDetails(sourceId, url, title, cover)
+            requestGate.withPermit {
+                com.anymex.runtimehost.kotatsu.KotatsuExtensionLoader.getDetails(sourceId, url, title, cover)
+            }
         }
     }
 
@@ -1228,7 +1235,9 @@ object RuntimeBridge {
     @JvmOverloads
     fun kotatsuGetPageList(context: Context, sourceId: String, url: String, name: String): List<Map<String, Any?>> {
         return runBlocking {
-            com.anymex.runtimehost.kotatsu.KotatsuExtensionLoader.getPageList(sourceId, url, name)
+            requestGate.withPermit {
+                com.anymex.runtimehost.kotatsu.KotatsuExtensionLoader.getPageList(sourceId, url, name)
+            }
         }
     }
 
@@ -1239,6 +1248,7 @@ object RuntimeBridge {
 
     private val sourceMethodsCache = java.util.concurrent.ConcurrentHashMap<String, AniyomiSourceMethods>()
 
+    @Synchronized
     private fun media(context: Context, sourceId: String, isAnime: Boolean): AniyomiSourceMethods {
         val key = "$sourceId-$isAnime"
         // `computeIfAbsent` is atomic: concurrent calls for the same source must

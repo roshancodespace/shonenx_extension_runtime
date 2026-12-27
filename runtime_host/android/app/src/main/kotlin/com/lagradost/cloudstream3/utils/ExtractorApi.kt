@@ -562,9 +562,9 @@ suspend fun loadExtractor(
     val currentUrl = unshortenLinkSafe(url)
     val compareUrl = currentUrl.lowercase().replace(schemaStripRegex, "")
 
+    val extractors = extractorApis.toList()
     // Iterate in reverse order so the new registered ExtractorApi takes priority
-    for (index in extractorApis.lastIndex downTo 0) {
-        val extractor = extractorApis[index]
+    for (extractor in extractors.asReversed()) {
         if (compareUrl.startsWith(extractor.mainUrl.replace(schemaStripRegex, ""))) {
             try {
                 extractor.getUrl(currentUrl, referer, subtitleCallback, callback)
@@ -580,8 +580,7 @@ suspend fun loadExtractor(
     }
 
     // this is to match mirror domains - like example.com, example.net
-    for (index in extractorApis.lastIndex downTo 0) {
-        val extractor = extractorApis[index]
+    for (extractor in extractors.asReversed()) {
         if (FuzzySearch.partialRatio(
                 extractor.mainUrl,
                 currentUrl
@@ -603,7 +602,7 @@ suspend fun loadExtractor(
     return false
 }
 
-val extractorApis: MutableList<ExtractorApi> = arrayListOf(
+val extractorApis: MutableList<ExtractorApi> = java.util.concurrent.CopyOnWriteArrayList(listOf(
     //AllProvider(),
     Mp4Upload(),
     StreamTape(),
@@ -939,7 +938,7 @@ val extractorApis: MutableList<ExtractorApi> = arrayListOf(
     GUpload(),
     HlsWish(),
     ByseQekaho(),
-)
+))
 
 
 fun getExtractorApiFromName(name: String): ExtractorApi {
