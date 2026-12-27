@@ -22,3 +22,19 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib test
       - run: flutter test --no-pub
+
+  android-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Validate Android runtime
+        working-directory: runtime_host/android
+        run: bash gradlew :app:testDebugUnitTest --no-daemon --max-workers=2

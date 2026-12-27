@@ -6,13 +6,19 @@ import com.lagradost.cloudstream3.utils.*
 
 private const val TAG = "CloudStreamMethods"
 
+@com.fasterxml.jackson.annotation.JsonIgnoreProperties("episodes")
+private interface DetailMetadata
+
+private val detailMapper by lazy {
+    APIHolder.mapper.copy().addMixIn(LoadResponse::class.java, DetailMetadata::class.java)
+}
+
 private fun Any?.toRawMap(): Map<String, Any?>? {
     if (this == null) return null
     return try {
-        val mapper = com.lagradost.cloudstream3.APIHolder.mapper
-        val json = mapper.writeValueAsString(this)
-        mapper.readValue(
-            json,
+        val mapper = if (this is LoadResponse) detailMapper else APIHolder.mapper
+        mapper.convertValue(
+            this,
             object : com.fasterxml.jackson.core.type.TypeReference<Map<String, Any?>>() {}
         )
     } catch (e: Exception) {
@@ -25,11 +31,10 @@ private fun <T : Any> T?.withExtraData(
     usedKeys: Set<String>,
     additionalExtra: Map<String, Any?> = emptyMap()
 ): Map<String, Any?> {
-    if (this == null) return topLevel.toRawMap() ?: topLevel
+    if (this == null) return topLevel
     val raw = this.toRawMap() ?: emptyMap()
     val extra = raw.filterKeys { it !in usedKeys } + additionalExtra
-    val composite = topLevel + mapOf("extraData" to extra)
-    return composite.toRawMap() ?: composite
+    return topLevel + mapOf("extraData" to extra)
 }
 
 private fun isInvalidData(data: String): Boolean {
@@ -56,6 +61,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
                 "hasNextPage" to res.hasNext  
             )
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e(TAG, "ERROR: '${provider.name}' search failed for query '$query'", e)
             mapOf("list" to emptyList<Any>(), "hasNextPage" to false)
         }
@@ -75,7 +81,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
                 }
                     .distinctBy { it.first.data }
                     .mapIndexed { i, (ep, key) -> 
-                        episodeToMap(ep, i + 1, mapOf("episodeGroup" to key)) 
+                        episodeToMap(ep, i + 1, mapOf("episodeGroup" to key.name))
                     }
             }
             is MovieLoadResponse -> listOf(
@@ -88,7 +94,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
                     "dateUpload" to null,
                     "scanlator" to null,
                     "filler" to false,
-                ).withExtraData(res.toRawMap()!!, setOf("name", "dataUrl", "posterUrl"))
+                )
             )
             else -> emptyList()
         }
@@ -103,7 +109,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
             "genre" to (res.tags ?: emptyList()),
             "episodes" to episodes
         )
-        val usedKeys = setOf("name", "url", "posterUrl", "plot", "tags")
+        val usedKeys = setOf("name", "url", "posterUrl", "plot", "tags", "episodes")
         return res.withExtraData(topLevel, usedKeys)
     }
 
@@ -138,6 +144,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
                 }
             )
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             val isJsonError = e.javaClass.name.contains("JsonParseException") || 
                              e.message?.contains("Unrecognized token") == true ||
                              e.message?.contains("was expecting") == true
@@ -167,6 +174,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
                         }
                     )
                 } catch (e2: Exception) {
+                    if (e2 is kotlinx.coroutines.CancellationException) throw e2
                     Log.e(TAG, "Wrapped retry failed", e2)
                 }
             } else {
@@ -207,6 +215,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
                     smartFallbackSucceeded = links.isNotEmpty()
                 }
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.e(TAG, "Smart Fallback failed for $data — falling through to loadExtractor", e)
             }
 
@@ -217,6 +226,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
                         links.add(linkToMap(link, emptyList()))
                     })
                 } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.e(TAG, "Final resort loadExtractor also failed for $data", e)
                 }
             }
@@ -258,6 +268,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
                 }
             )
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             val isJsonError = e.javaClass.name.contains("JsonParseException") || 
                              e.message?.contains("Unrecognized token") == true ||
                              e.message?.contains("was expecting") == true
@@ -288,6 +299,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
                         }
                     )
                 } catch (e2: Exception) {
+                    if (e2 is kotlinx.coroutines.CancellationException) throw e2
                     Log.e(TAG, "Wrapped retry (stream) failed", e2)
                 }
             } else {
@@ -329,6 +341,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
                     smartFallbackSucceeded = linksFound.get()
                 }
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.e(TAG, "Smart Fallback (stream) failed for $data — falling through to loadExtractor", e)
             }
 
@@ -340,6 +353,7 @@ class CloudStreamSourceMethods(val provider: MainAPI) {
                         onLinkFound(linkToMap(link, emptyList()))
                     })
                 } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.e(TAG, "Final resort (stream) loadExtractor also failed for $data", e)
                 }
             }
