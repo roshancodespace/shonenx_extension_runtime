@@ -22,7 +22,8 @@ void main() {
     );
   });
 
-  test('stream-only addon works directly by ID with no Cinemeta call', () async {
+  test('stream-only addon works directly by ID with no Cinemeta call',
+      () async {
     final dir = await Directory.systemTemp.createTemp();
     final calls = <Uri>[];
     final client = MockClient((request) async {
@@ -64,6 +65,10 @@ void main() {
             {
               'name': 'HLS Proxy',
               'url': 'https://cdn.example/master.m3u8',
+              'headers': {
+                'User-Agent': 'fixture-agent',
+                'referer': 'https://old.example'
+              },
               'behaviorHints': {
                 'notWebReady': true,
                 'proxyHeaders': {
@@ -122,9 +127,13 @@ void main() {
       expect(streams[0].infoHash, 'A' * 40);
       expect(streams[0].bingeGroup, 'torrentio|4k');
       expect(streams[0].description, 'Movie.2026.2160p.mkv');
+      expect(streams[0].title, 'Torrentio\n4k');
       expect(streams[1].kind, StreamKind.hls);
       expect(streams[1].requiresProxy, isTrue);
       expect(streams[1].headers['Referer'], 'https://origin.example');
+      expect(streams[1].headers['User-Agent'], 'fixture-agent');
+      expect(streams[1].headers.containsKey('referer'), isFalse);
+      expect(streams[1].responseHeaders['Access-Control-Allow-Origin'], '*');
       expect(streams[2].kind, StreamKind.youtube);
       expect(streams[3].kind, StreamKind.external);
       expect(streams[4].kind, StreamKind.usenet);
@@ -141,7 +150,8 @@ void main() {
     }
   });
 
-  test('subtitle-only addon sends hash/size/filename extras and preserves lang/label',
+  test(
+      'subtitle-only addon sends hash/size/filename extras and preserves lang/label',
       () async {
     final dir = await Directory.systemTemp.createTemp();
     final calls = <Uri>[];
@@ -216,7 +226,8 @@ void main() {
     }
   });
 
-  test('catalog filtering, pagination, and reconfiguration preserve addon identity',
+  test(
+      'catalog filtering, pagination, and reconfiguration preserve addon identity',
       () async {
     final dir = await Directory.systemTemp.createTemp();
     final calls = <Uri>[];
@@ -236,7 +247,10 @@ void main() {
                 'id': 'top',
                 'name': 'Top Movies',
                 'extra': [
-                  {'name': 'genre', 'options': ['Action', 'Drama']},
+                  {
+                    'name': 'genre',
+                    'options': ['Action', 'Drama']
+                  },
                   {'name': 'skip'},
                 ],
               },
@@ -317,7 +331,9 @@ void main() {
     }
   });
 
-  test('hybrid live-TV catalog addon exposes searchableTypes and validates URLs', () async {
+  test(
+      'hybrid live-TV catalog addon exposes searchableTypes and validates URLs',
+      () async {
     final dir = await Directory.systemTemp.createTemp();
     final client = MockClient((request) async {
       if (request.url.path.endsWith('/missing/manifest.json')) {
@@ -406,7 +422,9 @@ void main() {
     }
   });
 
-  test('live tv meta without videos yields a playable episode and fetches stream', () async {
+  test(
+      'live tv meta without videos yields a playable episode and fetches stream',
+      () async {
     final dir = await Directory.systemTemp.createTemp();
     final client = MockClient((request) async {
       if (request.url.path.endsWith('/manifest.json')) {
@@ -473,7 +491,8 @@ void main() {
       await engine.addRepository('https://live.example/manifest.json');
       final source = (await engine.fetchAvailable()).single;
       await engine.install(source);
-      final session = engine.openSession((await engine.fetchInstalled()).single);
+      final session =
+          engine.openSession((await engine.fetchInstalled()).single);
       final detail = await session.getDetail(
         const MediaItem(url: 'tv/pp-live%3Aespn1', title: 'ESPN+ Live'),
       );

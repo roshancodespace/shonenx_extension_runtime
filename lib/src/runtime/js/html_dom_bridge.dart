@@ -105,6 +105,36 @@ class HtmlDomBridge {
       throw const FormatException('Invalid HTML bridge message');
     }
     final op = decoded[0];
+    if (op == 'parseEvents') {
+      final events = <List<dynamic>>[];
+      void visit(dom.Node node) {
+        if (node is dom.Element) {
+          final name = node.localName;
+          events.add([
+            'open',
+            name,
+            node.attributes.map(
+              (key, value) => MapEntry(key.toString(), value),
+            )
+          ]);
+          for (final child in node.nodes) {
+            visit(child);
+          }
+          events.add(['close', name]);
+        } else if (node is dom.Text) {
+          events.add(['text', node.data]);
+        } else if (node is dom.Comment) {
+          events.add(['comment', node.data]);
+        } else {
+          for (final child in node.nodes) {
+            visit(child);
+          }
+        }
+      }
+
+      visit(html.parse(decoded[1].toString()));
+      return events;
+    }
     if (op == 'load') {
       final doc = html.parse(decoded[1].toString());
       final docId = _id(doc);
@@ -192,7 +222,10 @@ class HtmlDomBridge {
         return null;
       case 'addClass':
         element?.classes.addAll(
-          decoded[2].toString().split(RegExp(r'\s+')).where((c) => c.isNotEmpty),
+          decoded[2]
+              .toString()
+              .split(RegExp(r'\s+'))
+              .where((c) => c.isNotEmpty),
         );
         return null;
       case 'removeClass':
@@ -214,7 +247,8 @@ class HtmlDomBridge {
         node.remove();
         return null;
       case 'matches':
-        return element != null && _elementMatches(element, decoded[2].toString());
+        return element != null &&
+            _elementMatches(element, decoded[2].toString());
       default:
         throw ArgumentError('Unknown HTML operation: $op');
     }
@@ -232,7 +266,8 @@ class HtmlDomBridge {
     String globalName = 'lnReaderCheerio',
   }) {
     runtime.onMessage(channel, handle);
-    final result = runtime.evaluate(buildShim(channel: channel, globalName: globalName));
+    final result =
+        runtime.evaluate(buildShim(channel: channel, globalName: globalName));
     if (result.isError) throw StateError(result.stringResult);
   }
 

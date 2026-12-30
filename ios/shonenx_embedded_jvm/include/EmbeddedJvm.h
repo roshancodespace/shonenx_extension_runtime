@@ -20,7 +20,7 @@ FOUNDATION_EXPORT void EmbeddedJvmStart(NSString *_Nullable logDirectory,
                                        EmbeddedJvmCompletion completion);
 
 /// Attaches a backend fat JAR in its own child-first class loader and
-/// instantiates its `com.aayush262.dartotsu_extension_bridge.Main.api()`.
+/// resolves its `dev.shonenx.runtime.EmbeddedEntrypoint.handle()`.
 /// Keyed by [jarPath]; a second call for the same path is a no-op.
 FOUNDATION_EXPORT void EmbeddedJvmLoad(NSString *jarPath,
                                       EmbeddedJvmCompletion completion);

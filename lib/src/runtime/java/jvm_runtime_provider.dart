@@ -248,8 +248,14 @@ class JvmRuntimeProvider extends RuntimeProvider {
       }
 
       if (Platform.isAndroid) {
-        final host = AndroidHostTransport(hostApkPath: bridgePath);
-        await host.load();
+        final host =
+            AndroidHostTransport(hostApkPath: bridgePath, logger: logger);
+        try {
+          await host.load();
+        } catch (_) {
+          await host.dispose();
+          rethrow;
+        }
         _androidHost = host;
         _emitStatus(RuntimeStatus(
           runtimeId: 'jvm',
@@ -329,6 +335,7 @@ class JvmRuntimeProvider extends RuntimeProvider {
 
   Future<void> _stopTransport() async {
     await _sidecar?.dispose();
+    await _androidHost?.dispose();
     await _iosHost?.dispose();
     _sidecar = null;
     _androidHost = null;

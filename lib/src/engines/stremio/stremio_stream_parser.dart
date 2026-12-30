@@ -62,14 +62,19 @@ List<VideoStream> parseStremioStreams(dynamic raw) {
     final proxy = hints['proxyHeaders'] is Map
         ? hints['proxyHeaders'] as Map<dynamic, dynamic>
         : const <dynamic, dynamic>{};
-    final requestHeaders = _stringMap(stream['headers']).isNotEmpty
-        ? _stringMap(stream['headers'])
-        : _stringMap(proxy['request']);
+    final requestHeaders = <String, String>{};
+    for (final entry in [
+      ..._stringMap(stream['headers']).entries,
+      ..._stringMap(proxy['request']).entries,
+    ]) {
+      requestHeaders.removeWhere(
+          (key, _) => key.toLowerCase() == entry.key.toLowerCase());
+      requestHeaders[entry.key] = entry.value;
+    }
     final responseHeaders = _stringMap(proxy['response']);
 
     final name = stream['name']?.toString();
-    final description =
-        (stream['description'] ?? stream['title'])?.toString();
+    final description = (stream['description'] ?? stream['title'])?.toString();
     final quality = (stream['quality'] ?? name ?? 'Default').toString();
     final notWebReady = hints['notWebReady'] == true;
     final fileIdx = int.tryParse('${stream['fileIdx']}');
@@ -90,6 +95,14 @@ List<VideoStream> parseStremioStreams(dynamic raw) {
         continue;
       }
       kind = _classifyHttpUrl(url);
+      final contentType = responseHeaders.entries
+          .where((entry) => entry.key.toLowerCase() == 'content-type')
+          .map((entry) => entry.value.toLowerCase())
+          .firstOrNull;
+      if (kind == StreamKind.http && contentType != null) {
+        if (contentType.contains('mpegurl')) kind = StreamKind.hls;
+        if (contentType.contains('dash+xml')) kind = StreamKind.dash;
+      }
     } else if (infoHash != null &&
         (_sha1Hex.hasMatch(infoHash) || _sha1Base32.hasMatch(infoHash))) {
       final normalizedHash = _sha1Hex.hasMatch(infoHash)
@@ -131,7 +144,8 @@ List<VideoStream> parseStremioStreams(dynamic raw) {
       VideoStream(
         url: url,
         quality: quality,
-        title: description ?? name,
+        name: name,
+        title: stream['title']?.toString() ?? name ?? description,
         description: description,
         headers: requestHeaders,
         responseHeaders: responseHeaders,

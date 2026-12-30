@@ -51,7 +51,7 @@ abstract class WebViewInterceptor(
     }
 
     fun createWebView(request: Request): WebView {
-        val webViewContext = com.anymex.runtimehost.RuntimeBridge.resolveAppCompatActivity(context) ?: context
+        val webViewContext = dev.shonenx.runtimehost.RuntimeBridge.resolveAppCompatActivity(context) ?: context
         return WebView(webViewContext).apply {
             setDefaultSettings()
             settings.userAgentString = request.header("User-Agent") ?: defaultUserAgentProvider()

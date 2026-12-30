@@ -87,7 +87,7 @@ class CloudflareInterceptor(
         var cloudflareBypassed = false
         val origRequestUrl = originalRequest.url.toString()
         val headers = parseHeaders(originalRequest.headers)
-        val activity = com.anymex.runtimehost.RuntimeBridge.resolveAppCompatActivity(context)
+        val activity = dev.shonenx.runtimehost.RuntimeBridge.resolveAppCompatActivity(context)
 
         executor.execute {
             val webViewContext = activity ?: context
@@ -127,7 +127,7 @@ class CloudflareInterceptor(
                         latch.countDown()
                     }
                 },
-                "anymex",
+                "shonenx",
             )
 
             wv.webViewClient = object : WebViewClient() {
@@ -151,7 +151,7 @@ class CloudflareInterceptor(
                                 """
                                     addEventListener("message", ({data}) => {
                                         if (data?.source === "cloudflare-challenge" && data?.event === "interactiveBegin") {
-                                            anymex.interactiveDetected();
+                                            shonenx.interactiveDetected();
                                         }
                                     })
                                 """.trimIndent(),

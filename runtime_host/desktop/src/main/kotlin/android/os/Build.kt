@@ -2,11 +2,11 @@ package android.os
 
 object Build {
     @JvmField
-    val MODEL = "AnymeX Desktop"
+    val MODEL = "ShonenX Desktop"
     @JvmField
-    val MANUFACTURER = "AnymeX"
+    val MANUFACTURER = "ShonenX"
     @JvmField
-    val BRAND = "AnymeX"
+    val BRAND = "ShonenX"
     @JvmField
     val DEVICE = "desktop"
     @JvmField
@@ -14,11 +14,11 @@ object Build {
     @JvmField
     val HARDWARE = "desktop"
     @JvmField
-    val FINGERPRINT = "AnymeX/desktop/desktop:14/UKQ1.230917.001/1:user/release-keys"
+    val FINGERPRINT = "ShonenX/desktop/desktop:14/UKQ1.230917.001/1:user/release-keys"
     @JvmField
     val ID = "UKQ1.230917.001"
     @JvmField
-    val DISPLAY = "AnymeX Desktop Build"
+    val DISPLAY = "ShonenX Desktop Build"
 
     object VERSION {
         @JvmField

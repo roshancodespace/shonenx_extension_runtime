@@ -49,9 +49,8 @@ abstract class CatalogEngine extends ExtensionEngine {
   Future<List<ExtensionSource>> validateRepository(String url) async {
     final trimmed = url.trim();
     final uri = Uri.parse(trimmed);
-    final res = await _ctx.httpClient
-        .get(uri)
-        .timeout(const Duration(seconds: 25));
+    final res =
+        await _ctx.httpClient.get(uri).timeout(const Duration(seconds: 25));
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw RuntimeExecutionException(
         'Failed to fetch $displayName manifest (HTTP ${res.statusCode})',
@@ -59,7 +58,8 @@ abstract class CatalogEngine extends ExtensionEngine {
     }
     final parsed = parseCatalog(res.body, trimmed);
     if (parsed.isEmpty) {
-      throw FormatException('No compatible $displayName entries found at $trimmed');
+      throw FormatException(
+          'No compatible $displayName entries found at $trimmed');
     }
     return parsed;
   }
@@ -273,10 +273,10 @@ abstract class JsCatalogEngine extends CatalogEngine {
 
   @override
   ExtensionSession openSession(ExtensionSource source) => createSession(
-    source,
-    _ctx,
-    File(p.join(_extDir!.path, '${_safeFileName(source.id)}.js')),
-  );
+        source,
+        _ctx,
+        File(p.join(_extDir!.path, '${_safeFileName(source.id)}.js')),
+      );
 
   ExtensionSession createSession(
     ExtensionSource source,
@@ -297,8 +297,8 @@ abstract class JsModuleSession extends ExtensionSession {
     required this.source,
     required EngineContext context,
     required File scriptFile,
-  }) : _context = context,
-       _scriptFile = scriptFile;
+  })  : _context = context,
+        _scriptFile = scriptFile;
 
   String get _moduleName => source.uniqueKey;
 
@@ -326,12 +326,30 @@ abstract class JsModuleSession extends ExtensionSession {
     List<dynamic> params, {
     CancellationToken? cancellationToken,
   }) async {
-    final transport = await _ensureLoaded();
-    return transport.invoke('callMethod', {
-      'moduleName': _moduleName,
-      'fn': fn,
-      'params': params,
-    }, cancellationToken: cancellationToken);
+    final watch = Stopwatch()..start();
+    try {
+      final transport = await _ensureLoaded();
+      final result = await transport.invoke(
+          'callMethod',
+          {
+            'moduleName': _moduleName,
+            'fn': fn,
+            'params': params,
+          },
+          cancellationToken: cancellationToken);
+      _context.logger.debug(
+          _moduleName, '$fn completed in ${watch.elapsedMilliseconds}ms');
+      return result;
+    } on ExtensionCancelledException {
+      rethrow;
+    } catch (error, stack) {
+      _context.logger.error(
+          _moduleName, '$fn failed in ${watch.elapsedMilliseconds}ms',
+          error: error,
+          stackTrace:
+              error is ExtensionException ? error.stackTrace ?? stack : stack);
+      rethrow;
+    }
   }
 
   String adaptCode(String code) => code;

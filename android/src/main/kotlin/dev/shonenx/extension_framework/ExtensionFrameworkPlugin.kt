@@ -67,7 +67,7 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
                             events?.error(
                                 "RUNTIME_STREAM_ERROR",
                                 root.message ?: root.javaClass.simpleName,
-                                null,
+                                root.stackTraceToString(),
                             )
                         }
                     }
@@ -98,7 +98,7 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
                             result.error(
                                 "HOST_LOAD_FAILED",
                                 root.message ?: root.javaClass.simpleName,
-                                null,
+                                root.stackTraceToString(),
                             )
                         }
                     }
@@ -130,7 +130,7 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
                             result.error(
                                 "RUNTIME_INVOKE_ERROR",
                                 root.message ?: root.javaClass.simpleName,
-                                null,
+                                root.stackTraceToString(),
                             )
                         }
                     }
@@ -163,14 +163,36 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
             librarySearchPath,
             parentClassLoader,
         )
-        val clazz = loader.loadClass("com.anymex.runtimehost.RuntimeBridge")
+        val clazz = try {
+            loader.loadClass("dev.shonenx.runtimehost.RuntimeBridge")
+        } catch (_: ClassNotFoundException) {
+            loader.loadClass("com.anymex.runtimehost.RuntimeBridge")
+        }
         val instance = clazz.getField("INSTANCE").get(null)
+        try {
+            val logger = loader.loadClass("${clazz.name.substringBeforeLast('.')}.Logger")
+            val callback = javaClass.getMethod(
+                "forwardRuntimeLog", String::class.java, String::class.java, String::class.java,
+            )
+            logger.getMethod("setLogCallback", Any::class.java, Method::class.java)
+                .invoke(null, this, callback)
+        } catch (t: Throwable) {
+            forwardRuntimeLog("WARNING", "AndroidHost", "Native logger unavailable: ${t.message}")
+        }
         val initMethod = clazz.getMethod("initialize", Context::class.java, Map::class.java)
         initMethod.invoke(instance, activity ?: ctx, settings)
 
         bridgeClass = clazz
         runtimeBridge = instance
         return true
+    }
+
+    fun forwardRuntimeLog(level: String, tag: String, message: String) {
+        scope.launch(Dispatchers.Main) {
+            hostChannel.invokeMethod("runtimeLog", mapOf(
+                "level" to level, "scope" to tag, "message" to message,
+            ))
+        }
     }
 
     private fun extractHostNativeLibraries(apkFile: File, optDir: File): String? {

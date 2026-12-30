@@ -26,7 +26,7 @@ class NetworkHelper(
         }
 
         fun defaultUserAgentProvider() =
-            System.getProperty("anymex.ua.default")?.takeIf { it.isNotBlank() }
+            System.getProperty("shonenx.ua.default")?.takeIf { it.isNotBlank() }
                 ?: "Mozilla/5.0 (Linux; Android 13; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36"
     }
 
@@ -109,12 +109,12 @@ class NetworkHelper(
                 override fun intercept(chain: Interceptor.Chain): Response {
                     val request = chain.request()
                     val host = request.url.host
-                    var customUa = System.getProperty("anymex.ua.$host")
+                    var customUa = System.getProperty("shonenx.ua.$host")
                     if (customUa.isNullOrEmpty()) {
                         val parts = host.split(".")
                         if (parts.size >= 2) {
                             val parentDomain = parts.takeLast(2).joinToString(".")
-                            customUa = System.getProperty("anymex.ua.$parentDomain")
+                            customUa = System.getProperty("shonenx.ua.$parentDomain")
                         }
                     }
                     return if (!customUa.isNullOrEmpty()) {

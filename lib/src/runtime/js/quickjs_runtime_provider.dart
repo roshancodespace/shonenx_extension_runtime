@@ -10,6 +10,8 @@ import '../../core/logging.dart';
 import '../../models/media_type.dart';
 import '../contracts/runtime_provider.dart';
 import 'lnreader_html.dart';
+import 'js_fetch_bridge.dart';
+import 'js_web_polyfills.dart';
 
 /// In-process QuickJS [RuntimeProvider] used by JavaScript-based engines
 /// such as [SoraEngine] across all platforms including iOS.
@@ -131,6 +133,7 @@ class _QuickJsTransport implements RuntimeTransport {
   int _nextCall = 0;
   int _activeCalls = 0;
   final _html = LnReaderHtmlBridge();
+  final _fetchBridges = <String, JsFetchBridge>{};
 
   _QuickJsTransport({
     required this.httpClient,
@@ -142,7 +145,23 @@ class _QuickJsTransport implements RuntimeTransport {
     _runtime = getJavascriptRuntime();
     _html.register(_runtime);
     _runtime.onMessage('bridge', _handleBridgeMessage);
-    _runtime.evaluate(r'''
+    _runtime.onMessage('jsFetch', _handleFetch);
+    _runtime.onMessage('lnReaderLog', (dynamic raw) {
+      final data = raw is String ? jsonDecode(raw) : raw;
+      if (data is! Map) return null;
+      final level = switch (data['level']) {
+        'error' => LogLevel.error,
+        'warn' => LogLevel.warning,
+        'info' => LogLevel.info,
+        _ => LogLevel.debug,
+      };
+      logger.log(level, 'plugin:${data['scope']}', data['message'].toString());
+      return null;
+    });
+    final web = _runtime.evaluate('(() => { $jsWebPolyfills })();');
+    if (web.isError) throw RuntimeExecutionException(web.stringResult);
+
+    final bootstrap = _runtime.evaluate(r'''
       var fjs = {
         bridge_call: function(data) {
           const payload = (typeof data === 'object') ? JSON.stringify(data) : data;
@@ -201,7 +220,48 @@ class _QuickJsTransport implements RuntimeTransport {
       }
       const __calls = Object.create(null);
     ''');
+    if (bootstrap.isError)
+      throw RuntimeExecutionException(bootstrap.stringResult);
     _started = true;
+  }
+
+  Future<Map<String, dynamic>> _handleFetch(dynamic raw) async {
+    final data = raw is String ? jsonDecode(raw) : raw;
+    if (data is! Map) throw const FormatException('Invalid JS fetch request');
+    final scope = data['scope']?.toString() ?? 'quickjs';
+    final url = data['url']?.toString() ?? '';
+    final method = data['method']?.toString() ?? 'GET';
+    final host = Uri.tryParse(url)?.host ?? '';
+    final rawHeaders = data['headers'];
+    final headers = rawHeaders is Map
+        ? rawHeaders.map((k, v) => MapEntry(k.toString(), v.toString()))
+        : const <String, String>{};
+    final bridge = _fetchBridges.putIfAbsent(
+        scope,
+        () => JsFetchBridge(
+              httpClient: httpClient,
+              maxResponseBytes: 8 * 1024 * 1024,
+            ));
+    final watch = Stopwatch()..start();
+    try {
+      final response = await bridge.fetch(
+        url: url,
+        method: method,
+        headers: headers,
+        bodyKind: data['bodyKind']?.toString() ?? 'none',
+        body: data['body']?.toString() ?? '',
+        followRedirects: data['followRedirects'] != false,
+      );
+      logger.log(
+          response['ok'] == true ? LogLevel.debug : LogLevel.warning,
+          scope,
+          '$method $host → HTTP ${response['status']} (${watch.elapsedMilliseconds}ms)');
+      return response;
+    } catch (error, stack) {
+      logger.error(scope, '$method $host failed',
+          error: error, stackTrace: stack);
+      rethrow;
+    }
   }
 
   Future<dynamic> _handleBridgeMessage(dynamic args) async {
@@ -226,7 +286,8 @@ class _QuickJsTransport implements RuntimeTransport {
     if (body != null) {
       req.body = body is String ? body : jsonEncode(body);
     }
-    final streamed = await httpClient.send(req).timeout(const Duration(seconds: 30));
+    final streamed =
+        await httpClient.send(req).timeout(const Duration(seconds: 30));
     final resp = await http.Response.fromStream(streamed);
     return {
       'status': resp.statusCode,
@@ -268,6 +329,7 @@ $sourceCode
     parseChapter: typeof parseChapter === 'function' ? parseChapter : undefined,
   };
 })();
+true;
 ''';
         final evalRes = _runtime.evaluate(wrapped);
         if (evalRes.isError) {
@@ -283,7 +345,8 @@ $sourceCode
         final params = arguments['params'] as List<dynamic>? ?? const [];
         final encodedParams = params.map(jsonEncode).join(', ');
         final callId = _nextCall++;
-        final target = 'globalThis[${jsonEncode(moduleName)}][${jsonEncode(fnName)}]';
+        final target =
+            'globalThis[${jsonEncode(moduleName)}][${jsonEncode(fnName)}]';
         final start = _runtime.evaluate('''
           __calls[$callId] = {done: false};
           Promise.resolve().then(() => $target($encodedParams)).then(
@@ -291,7 +354,7 @@ $sourceCode
               if (__calls[$callId]) __calls[$callId] = {done: true, result};
             },
             error => {
-              if (__calls[$callId]) __calls[$callId] = {done: true, error: String(error)};
+              if (__calls[$callId]) __calls[$callId] = {done: true, error: String(error), stack: error && error.stack};
             });
         ''');
         if (start.isError) {
@@ -304,11 +367,16 @@ $sourceCode
             cancellationToken?.throwIfCancelled();
             _runtime.executePendingJob();
             final value = _runtime.evaluate('JSON.stringify(__calls[$callId])');
-            if (value.isError) throw RuntimeExecutionException(value.stringResult);
+            if (value.isError)
+              throw RuntimeExecutionException(value.stringResult);
             final state = jsonDecode(value.stringResult) as Map;
             if (state['done'] == true) {
               if (state['error'] != null) {
-                throw RuntimeExecutionException('JS "$moduleName.$fnName" failed: ${state['error']}');
+                throw RuntimeExecutionException(
+                    'JS "$moduleName.$fnName" failed: ${state['error']}',
+                    stackTrace: state['stack'] is String
+                        ? StackTrace.fromString(state['stack'] as String)
+                        : null);
               }
               final result = state['result'];
               if (result is String) {
@@ -322,7 +390,8 @@ $sourceCode
             }
             await Future<void>.delayed(const Duration(milliseconds: 10));
           }
-          throw RuntimeExecutionException('JS "$moduleName.$fnName" timed out or runtime stopped');
+          throw RuntimeExecutionException(
+              'JS "$moduleName.$fnName" timed out or runtime stopped');
         } finally {
           if (_started) _runtime.evaluate('delete __calls[$callId]');
           if (--_activeCalls == 0) _html.clear();
@@ -348,8 +417,11 @@ $sourceCode
     if (_started) {
       _runtime.dispose();
       _html.clear();
+      for (final bridge in _fetchBridges.values) {
+        bridge.dispose();
+      }
+      _fetchBridges.clear();
       _started = false;
     }
   }
 }
-

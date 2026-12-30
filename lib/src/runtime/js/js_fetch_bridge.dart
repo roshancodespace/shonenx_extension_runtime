@@ -60,8 +60,7 @@ class _StoredCookie {
     this.expiresAt,
   });
 
-  bool get isExpired =>
-      expiresAt != null && DateTime.now().isAfter(expiresAt!);
+  bool get isExpired => expiresAt != null && DateTime.now().isAfter(expiresAt!);
 
   bool matches(Uri uri) {
     if (isExpired) return false;
@@ -174,9 +173,9 @@ class JsFetchBridge {
     cancellationToken?.throwIfCancelled();
     var currentUri = _validateUri(url);
     var currentMethod = method.toUpperCase();
-    var currentHeaders = <String, String>{
-      'User-Agent': _defaultUserAgent,
-      ...headers,
+    final currentHeaders = <String, String>{
+      'user-agent': _defaultUserAgent,
+      for (final entry in headers.entries) entry.key.toLowerCase(): entry.value,
     };
     var currentBodyKind = bodyKind;
     var currentBody = body;
@@ -215,7 +214,12 @@ class JsFetchBridge {
       if (followRedirects && isRedirect && hop < maxRedirects) {
         unawaited(streamed.stream.drain<void>().catchError((_) {}));
         final location = streamed.headers['location']!;
-        currentUri = _validateUri(currentUri.resolve(location).toString());
+        final nextUri = _validateUri(currentUri.resolve(location).toString());
+        if (nextUri.origin != currentUri.origin) {
+          currentHeaders.removeWhere(
+              (key, _) => _sensitiveHeaderKeys.contains(key.toLowerCase()));
+        }
+        currentUri = nextUri;
         if (streamed.statusCode == 303 ||
             ((streamed.statusCode == 301 || streamed.statusCode == 302) &&
                 currentMethod == 'POST')) {

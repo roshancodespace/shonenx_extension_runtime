@@ -10,7 +10,7 @@
 // JVM-sized bootstrap NSThread, the Serial-GC / -Xss tuning. Changed: the VM
 // classpath is only the `embedded-bridge` shim JAR, and the cached entry
 // points are load/call/unload/pause/resume on
-// `com.aayush262.dartotsu_extension_bridge.EmbeddedBridge` rather than a fixed
+// `dev.shonenx.runtime.EmbeddedBridge` rather than a fixed
 // server bridge.
 
 namespace {
@@ -63,7 +63,7 @@ void FlushPendingLogs() {
 void EmitLog(NSString *tag, NSString *line) {
   NSString *entry = [NSString stringWithFormat:@"[%@] %@", tag, line ?: @"(null)"];
   const char *utf8 = entry.UTF8String ?: "(unencodable log line)";
-  fprintf(stderr, "dartotsu EmbeddedJvm: %s\n", utf8);
+  fprintf(stderr, "ShonenX EmbeddedJvm: %s\n", utf8);
   bool schedule = false;
   os_unfair_lock_lock(&gLogLock);
   if (gLogFile != nullptr) {
@@ -132,21 +132,21 @@ void EmbeddedJvmSetLogHandler(EmbeddedJvmLogHandler handler) {
 #include <string>
 #include <vector>
 
-@interface DartotsuEmbeddedJvmThread : NSThread {
+@interface ShonenXEmbeddedJvmThread : NSThread {
   NSCondition *_condition;
   NSMutableArray *_pendingBlocks;
 }
 - (void)enqueueBlock:(dispatch_block_t)block;
 @end
 
-@implementation DartotsuEmbeddedJvmThread
+@implementation ShonenXEmbeddedJvmThread
 
 - (instancetype)init {
   self = [super init];
   if (self != nil) {
     _condition = [[NSCondition alloc] init];
     _pendingBlocks = [[NSMutableArray alloc] init];
-    self.name = @"com.aayush262.dartotsu_extension_bridge.embedded-jvm";
+    self.name = @"dev.shonenx.extension_runtime.embedded-jvm";
     // The Zero interpreter splits the current native stack between its Java
     // operand stack and C/C++ calls. iOS dispatch workers only give a small
     // implementation-defined stack, which can exhaust during java.lang
@@ -316,11 +316,11 @@ void JNICALL NativeLog(JNIEnv *env, jclass clazz, jint stream, jstring line) {
   }
 }
 
-DartotsuEmbeddedJvmThread *EmbeddedJvmThread() {
-  static DartotsuEmbeddedJvmThread *thread;
+ShonenXEmbeddedJvmThread *EmbeddedJvmThread() {
+  static ShonenXEmbeddedJvmThread *thread;
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
-    thread = [[DartotsuEmbeddedJvmThread alloc] init];
+    thread = [[ShonenXEmbeddedJvmThread alloc] init];
     [thread start];
   });
   return thread;
@@ -340,7 +340,7 @@ NSString *OpenJDKRuntimePath() {
   if ([NSFileManager.defaultManager fileExistsAtPath:defaultPath]) {
     return defaultPath;
   }
-  Class threadClass = [DartotsuEmbeddedJvmThread class];
+  Class threadClass = [ShonenXEmbeddedJvmThread class];
   if (threadClass != nil) {
     NSBundle *b = [NSBundle bundleForClass:threadClass];
     NSString *p = [b.bundlePath stringByAppendingPathComponent:relativePath];
@@ -379,13 +379,10 @@ NSString *EmbeddedRuntimeResourcePath() {
   NSMutableArray<NSString *> *candidates = [NSMutableArray array];
   NSArray<NSString *> *bundleNames = @[
     @"shonenx_extension_runtime_bundle",
-    @"anymex_extension_bridge_runtime",
-    @"anymex_extension_runtime_bridge_runtime",
-    @"dartotsu_extension_bridge_runtime",
   ];
 
   NSMutableArray<NSBundle *> *searchBundles = [NSMutableArray array];
-  Class threadClass = [DartotsuEmbeddedJvmThread class];
+  Class threadClass = [ShonenXEmbeddedJvmThread class];
   if (threadClass != nil) {
     NSBundle *b = [NSBundle bundleForClass:threadClass];
     if (b != nil && ![searchBundles containsObject:b]) {
@@ -396,11 +393,6 @@ NSString *EmbeddedRuntimeResourcePath() {
   NSArray<NSString *> *pluginClassNames = @[
     @"ShonenxExtensionRuntimePlugin",
     @"shonenx_extension_runtime.ShonenxExtensionRuntimePlugin",
-    @"AnymexExtensionRuntimeBridgePlugin",
-    @"anymex_extension_runtime_bridge.AnymexExtensionRuntimeBridgePlugin",
-    @"anymex_extension_bridge.AnymexExtensionRuntimeBridgePlugin",
-    @"DartotsuExtensionBridgePlugin",
-    @"dartotsu_extension_bridge.DartotsuExtensionBridgePlugin",
   ];
   for (NSString *className in pluginClassNames) {
     Class cls = NSClassFromString(className);
@@ -637,8 +629,15 @@ NSString *CreateApplicationDirectory(NSError **error) {
   if (supportURL == nil) {
     return nil;
   }
-  NSURL *appURL = [supportURL URLByAppendingPathComponent:@"DartotsuExtensions"
+  NSURL *appURL = [supportURL URLByAppendingPathComponent:@"ShonenXExtensions"
                                              isDirectory:YES];
+  NSURL *legacyURL = [supportURL URLByAppendingPathComponent:@"DartotsuExtensions"
+                                                isDirectory:YES];
+  if (![fileManager fileExistsAtPath:appURL.path] &&
+      [fileManager fileExistsAtPath:legacyURL.path] &&
+      ![fileManager moveItemAtURL:legacyURL toURL:appURL error:error]) {
+    return nil;
+  }
   if (![fileManager createDirectoryAtURL:appURL
              withIntermediateDirectories:YES
                               attributes:nil
@@ -755,7 +754,7 @@ bool CreateJavaVMIfNeeded(JNIEnv **environment, NSError **error) {
     return false;
   }
   NSString *temporaryDirectory = [NSTemporaryDirectory()
-      stringByAppendingPathComponent:@"DartotsuExtensions"];
+      stringByAppendingPathComponent:@"ShonenXExtensions"];
   if (![NSFileManager.defaultManager createDirectoryAtPath:temporaryDirectory
                               withIntermediateDirectories:YES
                                                attributes:nil
@@ -771,7 +770,7 @@ bool CreateJavaVMIfNeeded(JNIEnv **environment, NSError **error) {
       [resourcePath stringByAppendingPathComponent:@"lib/security/cacerts"];
 
   std::vector<std::string> optionStrings = {
-      "-Ddartotsu.runtime=ios",
+      "-Dshonenx.runtime=ios",
       std::string("-Djava.class.path=") + bridgeJar.UTF8String,
       std::string("-Xbootclasspath/a:") + loggingShim.UTF8String,
       std::string("-Djava.home=") + runtimeHome.UTF8String,
@@ -902,7 +901,7 @@ dispatch_queue_t EmbeddedJvmCallQueue() {
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
     queue = dispatch_queue_create(
-        "com.aayush262.dartotsu_extension_bridge.embedded-jvm.call",
+        "dev.shonenx.extension_runtime.embedded-jvm.call",
         DISPATCH_QUEUE_CONCURRENT);
   });
   return queue;

@@ -3,7 +3,7 @@
 #
 # Adapted from https://github.com/kodjodevf/m_extension_server
 # (ios/PrepareEmbeddedRuntime.sh). Differences:
-#   * no MExtensionServer JAR — dartotsu backends load their own fat JARs at
+#   * no MExtensionServer JAR — ShonenX backends load their own fat JARs at
 #     runtime; the only JAR staged here is the small `embedded-bridge` shim
 #     (built from runtimeManager/libraries/commonDesktopLib) that the native
 #     layer calls into.
@@ -156,4 +156,4 @@ mkdir -p "${FRAMEWORKS_DIR}" "${RUNTIME_DIR}/lib/security"
 
 test -x "${FRAMEWORKS_DIR}/OpenJDKRuntime.xcframework/ios-arm64/OpenJDKRuntime.framework/OpenJDKRuntime"
 test -f "${RUNTIME_DIR}/embedded-bridge.jar"
-echo "Prepared embedded OpenJDK Zero runtime for anymex_extension_bridge"
+echo "Prepared embedded OpenJDK Zero runtime for shonenx_extension_runtime"

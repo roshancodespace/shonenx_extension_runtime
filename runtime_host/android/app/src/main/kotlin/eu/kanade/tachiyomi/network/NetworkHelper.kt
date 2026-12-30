@@ -22,7 +22,7 @@ class NetworkHelper(
         private var resolvedUa: String? = null
 
         fun defaultUserAgentProvider(): String {
-            return System.getProperty("anymex.ua.default")?.takeIf { it.isNotBlank() }
+            return System.getProperty("shonenx.ua.default")?.takeIf { it.isNotBlank() }
                 ?: resolvedUa
                 ?: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         }
@@ -62,7 +62,7 @@ class NetworkHelper(
                     try {
                         return chain.proceed(request)
                     } catch (e: Exception) {
-                        Log.e("AnymeXNetwork", "[ERROR] Request failed for ${request.url}: ${e.message}", e)
+                        Log.e("ShonenXNetwork", "[ERROR] Request failed for ${request.url}: ${e.message}", e)
                         throw e
                     }
                 }
@@ -71,12 +71,12 @@ class NetworkHelper(
                 override fun intercept(chain: Interceptor.Chain): Response {
                     val request = chain.request()
                     val host = request.url.host
-                    var customUa = System.getProperty("anymex.ua.$host")
+                    var customUa = System.getProperty("shonenx.ua.$host")
                     if (customUa.isNullOrEmpty()) {
                         val parts = host.split(".")
                         if (parts.size >= 2) {
                             val parentDomain = parts.takeLast(2).joinToString(".")
-                            customUa = System.getProperty("anymex.ua.$parentDomain")
+                            customUa = System.getProperty("shonenx.ua.$parentDomain")
                         }
                     }
                     val builder = request.newBuilder()
