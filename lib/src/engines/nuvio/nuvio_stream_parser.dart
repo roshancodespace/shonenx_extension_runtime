@@ -61,16 +61,21 @@ List<VideoStream> parseNuvioStreams(dynamic raw) {
     final clearKeysRaw = hints['clearKeys'] ?? entry['clearKeys'];
     final clearKeys = clearKeysRaw is String
         ? clearKeysRaw
-        : (clearKeysRaw is Map ? clearKeysRaw.entries.map((e) => '${e.key}:${e.value}').join(',') : null);
+        : (clearKeysRaw is Map
+            ? clearKeysRaw.entries.map((e) => '${e.key}:${e.value}').join(',')
+            : null);
 
     final subtitles = <MediaTrack>[];
     if (entry['subtitles'] is List) {
-      for (final sub in (entry['subtitles'] as List).whereType<Map<dynamic, dynamic>>()) {
+      for (final sub
+          in (entry['subtitles'] as List).whereType<Map<dynamic, dynamic>>()) {
         final subUrl = sub['url']?.toString().trim() ?? '';
         final subUri = Uri.tryParse(subUrl);
-        if (subUri == null || !{'http', 'https'}.contains(subUri.scheme)) continue;
+        if (subUri == null || !{'http', 'https'}.contains(subUri.scheme))
+          continue;
         final lang = (sub['language'] ?? sub['lang'])?.toString();
-        final label = (sub['name'] ?? sub['label'] ?? lang ?? 'Subtitle').toString();
+        final label =
+            (sub['name'] ?? sub['label'] ?? lang ?? 'Subtitle').toString();
         subtitles.add(
           MediaTrack(
             url: subUrl,
@@ -91,6 +96,7 @@ List<VideoStream> parseNuvioStreams(dynamic raw) {
       VideoStream(
         url: url,
         quality: quality,
+        name: entry['name']?.toString(),
         title: title,
         description: entry['description']?.toString() ?? title,
         headers: headers,

@@ -117,7 +117,8 @@ class PageImage {
   });
 
   /// Best resolved image URL for fetching.
-  String get effectiveUrl => (imageUrl != null && imageUrl!.isNotEmpty) ? imageUrl! : url;
+  String get effectiveUrl =>
+      (imageUrl != null && imageUrl!.isNotEmpty) ? imageUrl! : url;
 }
 
 /// Subtitle or audio track attached to a [VideoStream] or returned by a
@@ -155,6 +156,7 @@ enum StreamKind {
 class VideoStream {
   final String url;
   final String quality;
+  final String? name;
   final String? title;
   final String? description;
   final Map<String, String> headers;
@@ -183,6 +185,7 @@ class VideoStream {
   const VideoStream({
     required this.url,
     required this.quality,
+    this.name,
     this.title,
     this.description,
     this.headers = const {},
