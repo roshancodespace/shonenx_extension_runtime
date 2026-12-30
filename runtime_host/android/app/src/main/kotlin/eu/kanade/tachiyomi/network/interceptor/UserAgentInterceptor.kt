@@ -12,7 +12,7 @@ class UserAgentInterceptor(
 
         return if (originalRequest.header("User-Agent").isNullOrEmpty()) {
             val host = originalRequest.url.host
-            val overrideUa = System.getProperty("anymex.ua.$host")
+            val overrideUa = System.getProperty("shonenx.ua.$host")
             val ua = if (!overrideUa.isNullOrBlank()) overrideUa else defaultUserAgentProvider()
 
             val newRequest = originalRequest

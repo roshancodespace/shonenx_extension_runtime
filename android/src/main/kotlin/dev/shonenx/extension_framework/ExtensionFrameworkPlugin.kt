@@ -163,10 +163,14 @@ class ExtensionFrameworkPlugin : FlutterPlugin, ActivityAware {
             librarySearchPath,
             parentClassLoader,
         )
-        val clazz = loader.loadClass("com.anymex.runtimehost.RuntimeBridge")
+        val clazz = try {
+            loader.loadClass("dev.shonenx.runtimehost.RuntimeBridge")
+        } catch (_: ClassNotFoundException) {
+            loader.loadClass("com.anymex.runtimehost.RuntimeBridge")
+        }
         val instance = clazz.getField("INSTANCE").get(null)
         try {
-            val logger = loader.loadClass("com.anymex.runtimehost.Logger")
+            val logger = loader.loadClass("${clazz.name.substringBeforeLast('.')}.Logger")
             val callback = javaClass.getMethod(
                 "forwardRuntimeLog", String::class.java, String::class.java, String::class.java,
             )

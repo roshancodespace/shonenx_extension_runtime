@@ -1,6 +1,6 @@
 # Embedded OpenJDK runtime notices
 
-The optional iOS embedded-JVM support in dartotsu_extension_bridge contains:
+The optional iOS embedded-JVM support in ShonenX Extension Runtime, adapted from dartotsu_extension_bridge, contains:
 
 - OpenJDK Mobile and the OpenJDK class library, distributed under GPLv2 with
   the Classpath Exception. Source and license texts are available from

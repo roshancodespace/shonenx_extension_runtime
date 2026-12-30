@@ -38,6 +38,7 @@ sourceSets {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation("uy.kohesive.injekt:injekt-core:1.16.1")
     implementation("org.jsoup:jsoup:1.21.1")

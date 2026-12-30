@@ -7,6 +7,7 @@ import java.io.FileReader;
 import java.io.FileWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import dev.shonenx.runtimehost.desktop.RuntimePaths;
 
 public class DesktopSharedPreferences implements SharedPreferences {
     private final File file;
@@ -14,10 +15,7 @@ public class DesktopSharedPreferences implements SharedPreferences {
     private Map<String, Object> map = new HashMap<>();
 
     public DesktopSharedPreferences(String fileName) {
-        String home = System.getProperty("user.home");
-        File dir = new File(home, "Documents/AnymeX/ExtensionSettings");
-        if (!dir.exists()) dir.mkdirs();
-        this.file = new File(dir, fileName + ".json");
+        this.file = RuntimePaths.preferencesFile(fileName);
         load();
     }
 

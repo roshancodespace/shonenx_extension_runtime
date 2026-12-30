@@ -226,7 +226,7 @@ object PluginManager {
                 }
 
                 val loadContext = (context as? AppCompatActivity)
-                    ?: com.anymex.runtimehost.RuntimeBridge.resolveAppCompatActivity(context)
+                    ?: dev.shonenx.runtimehost.RuntimeBridge.resolveAppCompatActivity(context)
                     ?: context
                 pluginInstance.load(loadContext)
             } else {

@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Resources;
 import android.os.Looper;
+import dev.shonenx.runtimehost.desktop.RuntimePaths;
 
 public class Context {
     public static final int MODE_PRIVATE = 0;
@@ -50,7 +51,7 @@ public class Context {
     }
 
     public String getPackageName() {
-        return "com.ryan.anymex";
+        return "com.roshancodespace.shonenx";
     }
 
     public PackageManager getPackageManager() {
@@ -94,15 +95,11 @@ public class Context {
     }
 
     public File getFilesDir() {
-        File dir = new File(System.getProperty("user.home"), ".anymex/files");
-        dir.mkdirs();
-        return dir;
+        return RuntimePaths.filesDir();
     }
 
     public File getCacheDir() {
-        File dir = new File(System.getProperty("user.home"), ".anymex/cache");
-        dir.mkdirs();
-        return dir;
+        return RuntimePaths.cacheDir();
     }
 
     public File getExternalCacheDir() {

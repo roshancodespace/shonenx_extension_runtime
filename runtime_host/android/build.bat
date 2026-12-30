@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 
 echo ==============================
-echo AnymeX Runtime Host Builder
+echo ShonenX Runtime Host Builder
 echo ==============================
 echo.
 
@@ -47,7 +47,7 @@ echo APK Found:
 echo !APK_PATH!
 echo.
 
-set FINAL_APK=%~dp0anymex_runtime_host.apk
+set FINAL_APK=%~dp0extension_runtime_host.apk
 
 copy /Y "!APK_PATH!" "!FINAL_APK!"
 
@@ -93,10 +93,10 @@ echo Device Found: !DEVICE!
 echo.
 
 echo Creating folder on device...
-adb -s !DEVICE! shell mkdir -p /sdcard/AnymeX/
+adb -s !DEVICE! shell mkdir -p /sdcard/ShonenX/
 
 echo Pushing APK...
-adb -s !DEVICE! push "!FINAL_APK!" /sdcard/AnymeX/
+adb -s !DEVICE! push "!FINAL_APK!" /sdcard/ShonenX/
 
 echo.
 echo ✅ DONE SUCCESSFULLY

@@ -1,11 +1,11 @@
 package dev.shonenx.runtime
 
-import com.anymex.desktop.AniyomiSourceMethods
-import com.anymex.desktop.ApkConverter
-import com.anymex.desktop.DesktopExtensionLoader
-import com.anymex.desktop.cloudstream.CloudStreamExtensionLoader
+import dev.shonenx.runtimehost.desktop.AniyomiSourceMethods
+import dev.shonenx.runtimehost.desktop.ApkConverter
+import dev.shonenx.runtimehost.desktop.DesktopExtensionLoader
+import dev.shonenx.runtimehost.desktop.cloudstream.CloudStreamExtensionLoader
 import java.io.File
-import com.anymex.desktop.kotatsu.KotatsuExtensionLoader
+import dev.shonenx.runtimehost.desktop.kotatsu.KotatsuExtensionLoader
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement

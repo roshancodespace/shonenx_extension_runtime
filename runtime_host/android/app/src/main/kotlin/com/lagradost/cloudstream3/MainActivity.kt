@@ -64,12 +64,12 @@ val app: Requests by lazy {
         .addInterceptor { chain ->
             val request = chain.request()
             val host = request.url.host
-            var customUa = System.getProperty("anymex.ua.$host")
+            var customUa = System.getProperty("shonenx.ua.$host")
             if (customUa.isNullOrEmpty()) {
                 val parts = host.split(".")
                 if (parts.size >= 2) {
                     val parentDomain = parts.takeLast(2).joinToString(".")
-                    customUa = System.getProperty("anymex.ua.$parentDomain")
+                    customUa = System.getProperty("shonenx.ua.$parentDomain")
                 }
             }
             if (!customUa.isNullOrEmpty()) {

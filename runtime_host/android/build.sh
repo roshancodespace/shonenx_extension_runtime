@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "=============================="
-echo " AnymeX Runtime Host Builder"
+echo " ShonenX Runtime Host Builder"
 echo "=============================="
 echo
 
@@ -51,7 +51,7 @@ echo "APK Found:"
 echo "$APK_PATH"
 echo
 
-FINAL_APK="$SCRIPT_DIR/anymex_runtime_host.apk"
+FINAL_APK="$SCRIPT_DIR/extension_runtime_host.apk"
 
 cp -f "$APK_PATH" "$FINAL_APK"
 
@@ -84,10 +84,10 @@ echo "Device Found: $DEVICE"
 echo
 
 echo "Creating folder on device..."
-adb -s "$DEVICE" shell mkdir -p /sdcard/AnymeX/
+adb -s "$DEVICE" shell mkdir -p /sdcard/ShonenX/
 
 echo "Pushing APK..."
-adb -s "$DEVICE" push "$FINAL_APK" /sdcard/AnymeX/
+adb -s "$DEVICE" push "$FINAL_APK" /sdcard/ShonenX/
 
 echo
 echo "✅ DONE SUCCESSFULLY"
