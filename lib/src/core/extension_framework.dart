@@ -130,7 +130,7 @@ class ExtensionFramework {
       );
       runtimes.register(
         QuickJsRuntimeProvider(
-          httpClient: client,
+          httpClient: config.jsHttpClient ?? client,
           logger: logger,
         ),
       );

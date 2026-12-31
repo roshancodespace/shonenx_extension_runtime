@@ -25,16 +25,19 @@ const parseChapter = path => plugin.parseChapter(path);
 const lnReaderHostScript = r'''
   const fetch = (url, init) => globalThis.__runtimeFetch(url, init, __scope);
   const fetchApi = (url, init = {}) => {
+    init = init ?? {};
     const headers = new Headers(init.headers);
     if (!headers.has('user-agent')) headers.set('User-Agent',
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36');
     if (!headers.has('accept')) headers.set('Accept', '*/*');
     if (!headers.has('accept-language')) headers.set('Accept-Language', '*');
+    if (!headers.has('cache-control')) headers.set('Cache-Control', 'max-age=0');
+    if (!headers.has('sec-fetch-mode')) headers.set('Sec-Fetch-Mode', 'cors');
     return fetch(url, {...init, headers});
   };
   const fetchText = async (url, init, encoding) => {
     const response = await fetchApi(url, init);
-    if (!response.ok) throw httpError(response.status, undefined, response.url);
+    checkResponse(response);
     return encoding ? new TextDecoder(encoding).decode(await response.arrayBuffer()) : response.text();
   };
   const console = Object.fromEntries(['log','debug','info','warn','error'].map(level =>
@@ -46,15 +49,33 @@ const lnReaderHostScript = r'''
     }]));
   class Parser {
     constructor(callbacks = {}) { this.callbacks = callbacks; this.reset(); }
-    reset() { this.buffer = ''; }
+    reset() { this.buffer = ''; this.events = []; this.paused = false; this.ended = false; this.cursor = 0; }
     write(chunk) { this.buffer += String(chunk); }
+    pause() { this.paused = true; }
+    resume() { this.paused = false; this.drain(); }
+    isVoidElement(tag) {
+      return /^(area|base|br|col|embed|hr|img|input|keygen|link|meta|param|source|track|wbr)$/i.test(tag);
+    }
+    drain() {
+      const names = {open: 'onopentag', close: 'onclosetag', text: 'ontext', comment: 'oncomment'};
+      while (!this.paused && this.cursor < this.events.length) {
+        const [type, ...args] = this.events[this.cursor++];
+        this.callbacks[names[type]]?.(...args);
+      }
+      if (!this.paused && this.ended) {
+        this.ended = false;
+        this.events = [];
+        this.cursor = 0;
+        this.callbacks.onend?.();
+      }
+    }
     end(chunk) {
       if (chunk != null) this.write(chunk);
-      const events = sendMessage('lnReaderHtml', JSON.stringify(['parseEvents', this.buffer]));
-      this.reset();
-      const names = {open: 'onopentag', close: 'onclosetag', text: 'ontext', comment: 'oncomment'};
-      for (const [type, ...args] of events) this.callbacks[names[type]]?.(...args);
-      this.callbacks.onend?.();
+      this.events = sendMessage('lnReaderHtml', JSON.stringify(['parseEvents', this.buffer]));
+      this.buffer = '';
+      this.cursor = 0;
+      this.ended = true;
+      this.drain();
     }
     parseComplete(html) { this.reset(); this.end(html); }
   }
@@ -85,6 +106,8 @@ const lnReaderHostScript = r'''
   const PluginError = {
     Captcha: 'Captcha error, please open in webview',
     Cloudflare: 'Cloudflare is blocking requests. Try again later.',
+    HttpError: 'HTTP request failed.',
+    AccessDenied: 'HTTP access denied.',
     RateLimited: 'Too many requests (429). Please try again later.',
     NotFound: 'Content not found (404), it may have been removed from this source.',
     NovelNotFound: 'Novel not found (404), it may have been removed from this source.',
@@ -97,18 +120,25 @@ const lnReaderHostScript = r'''
   const createPluginError = (code, options = {}) => Object.assign(new Error(options.message || code),
     {name: 'PluginError', code, status: options.status, url: options.url});
   const httpError = (status, message, url) => createPluginError({
-    401: PluginError.AuthRequired, 403: PluginError.Cloudflare, 404: PluginError.NotFound,
-    429: PluginError.RateLimited, 503: PluginError.Cloudflare
-  }[status] || PluginError.NetworkError, {status, message: message || 'HTTP ' + status, url});
+    401: PluginError.AuthRequired, 403: PluginError.AccessDenied, 404: PluginError.NotFound,
+    429: PluginError.RateLimited
+  }[status] || PluginError.HttpError, {status, message: message || 'HTTP ' + status, url});
   const checkResponse = (response, options = {}) => {
+    if (response.headers?.get('cf-mitigated')?.toLowerCase() === 'challenge')
+      throw Object.assign(createPluginError(PluginError.Captcha, {status: response.status, url: response.url}),
+        {name: 'WebsiteVerificationRequired'});
     if (response.ok || (options.search && response.status === 404)) return response;
     if (response.status === 404 && options.notFoundCode)
       throw createPluginError(options.notFoundCode, {status: 404, message: options.message, url: response.url});
     throw httpError(response.status, options.message, response.url);
   };
-  const isChallengeHtml = html => /<title[^>]*>\s*(?:just a moment|attention required|bot verification|one moment|redirecting|you are being redirected|[^<]*cloudflare)/i.test(html);
+  const isChallengeHtml = html =>
+    /(?:\/cdn-cgi\/challenge-platform\/|\b_cf_chl_opt\b)/i.test(html) &&
+    /<title[^>]*>\s*(?:just a moment|attention required)/i.test(html);
   const assertNoChallenge = (html, requestUrl, responseUrl, message) => {
-    if (isChallengeHtml(html)) throw createPluginError(PluginError.Captcha, {status: 403, message, url: responseUrl || requestUrl});
+    if (isChallengeHtml(html))
+      throw Object.assign(createPluginError(PluginError.Captcha, {message, url: responseUrl || requestUrl}),
+        {name: 'WebsiteVerificationRequired'});
   };
   const isPluginError = error => error instanceof Error && Object.values(PluginError).includes(error.code);
   const require = name => {

@@ -158,10 +158,10 @@ const String jsWebPolyfills = r'''
       constructor(init) {
         this._map = Object.create(null);
         if (!init) return;
-        if (typeof init.forEach === 'function') {
-          init.forEach((v, k) => this.append(k, v));
-        } else if (Array.isArray(init)) {
+        if (Array.isArray(init)) {
           init.forEach(pair => { if (pair && pair.length >= 2) this.append(pair[0], pair[1]); });
+        } else if (typeof init.forEach === 'function') {
+          init.forEach((v, k) => this.append(k, v));
         } else if (typeof init === 'object') {
           Object.keys(init).forEach(k => { if (init[k] != null) this.set(k, init[k]); });
         }
@@ -187,17 +187,8 @@ const String jsWebPolyfills = r'''
 
   // Fetch polyfill backed by cancelable JsFetchBridge.
   const __normalizeHeaders = h => {
-    const out = {};
-    if (!h) return out;
-    if (typeof h.forEach === 'function') {
-      h.forEach((v, k) => { out[k] = String(v); });
-      return out;
-    }
-    if (Array.isArray(h)) {
-      h.forEach(pair => { if (pair && pair.length >= 2) out[pair[0]] = String(pair[1]); });
-      return out;
-    }
-    Object.keys(h).forEach(k => { if (h[k] != null) out[k] = String(h[k]); });
+    const out = Object.create(null);
+    new globalThis.Headers(h).forEach((value, name) => { out[name] = value; });
     return out;
   };
   const __bytesToB64 = bytes => {
@@ -245,7 +236,7 @@ const String jsWebPolyfills = r'''
   globalThis.__runtimeFetch = async (input, options = {}, scope) => {
     const isReqObj = input && typeof input === 'object' && typeof input.url === 'string';
     const url = isReqObj ? input.url : String(input);
-    const merged = isReqObj ? Object.assign({}, input, options) : options;
+    const merged = isReqObj ? Object.assign({}, input, options) : (options ?? {});
     if (merged.signal && merged.signal.aborted) throw new Error('AbortError: Request aborted');
     const body = __normalizeBody(merged.body);
     const res = await sendMessage('jsFetch', JSON.stringify({

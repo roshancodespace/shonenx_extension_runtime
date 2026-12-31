@@ -66,6 +66,24 @@ class RuntimeExecutionException extends ExtensionException {
   }
 }
 
+/// Error reported by a JavaScript plugin, including its optional HTTP status.
+class JsPluginException extends RuntimeExecutionException {
+  final int? reportedStatus;
+  final String? code;
+
+  const JsPluginException(
+    super.message, {
+    this.reportedStatus,
+    this.code,
+    super.stackTrace,
+  });
+
+  @override
+  String toString() => '$runtimeType: $message'
+      '${reportedStatus == null ? '' : ' (reported HTTP $reportedStatus)'}'
+      '${code == null ? '' : ' [$code]'}';
+}
+
 /// The website reported that verification is required. This is not a confirmation
 /// that a browser session or a subsequent request will have access.
 class WebsiteVerificationRequiredException extends RuntimeExecutionException {

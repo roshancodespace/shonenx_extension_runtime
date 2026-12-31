@@ -252,10 +252,19 @@ class _QuickJsTransport implements RuntimeTransport {
         body: data['body']?.toString() ?? '',
         followRedirects: data['followRedirects'] != false,
       );
+      final finalHost =
+          Uri.tryParse(response['url']?.toString() ?? '')?.host ?? host;
+      final responseHeaders = response['headers'] as Map;
+      final challenge =
+          responseHeaders['cf-mitigated']?.toString().toLowerCase() ==
+              'challenge';
       logger.log(
           response['ok'] == true ? LogLevel.debug : LogLevel.warning,
           scope,
-          '$method $host → HTTP ${response['status']} (${watch.elapsedMilliseconds}ms)');
+          '$method $host → HTTP ${response['status']} '
+          '(${watch.elapsedMilliseconds}ms, final host: $finalHost, '
+          'content type: ${responseHeaders['content-type'] ?? 'unknown'}, '
+          'verification header: $challenge, request headers: ${headers.keys.join(', ')})');
       return response;
     } catch (error, stack) {
       logger.error(scope, '$method $host failed',
@@ -354,7 +363,11 @@ true;
               if (__calls[$callId]) __calls[$callId] = {done: true, result};
             },
             error => {
-              if (__calls[$callId]) __calls[$callId] = {done: true, error: String(error), stack: error && error.stack};
+              if (__calls[$callId]) __calls[$callId] = {
+                done: true, error: String(error), stack: error && error.stack,
+                name: error && error.name, code: error && typeof error.code === 'string' ? error.code : null,
+                reportedStatus: error && Number.isInteger(error.status) ? error.status : null
+              };
             });
         ''');
         if (start.isError) {
@@ -372,11 +385,26 @@ true;
             final state = jsonDecode(value.stringResult) as Map;
             if (state['done'] == true) {
               if (state['error'] != null) {
-                throw RuntimeExecutionException(
-                    'JS "$moduleName.$fnName" failed: ${state['error']}',
-                    stackTrace: state['stack'] is String
-                        ? StackTrace.fromString(state['stack'] as String)
-                        : null);
+                final message =
+                    'JS "$moduleName.$fnName" failed: ${state['error']}';
+                final stack = state['stack'] is String
+                    ? StackTrace.fromString(state['stack'] as String)
+                    : null;
+                if (state['name'] == 'WebsiteVerificationRequired') {
+                  throw WebsiteVerificationRequiredException(
+                    message,
+                    stackTrace: stack,
+                  );
+                }
+                throw JsPluginException(
+                  message,
+                  reportedStatus: state['reportedStatus'] is int
+                      ? state['reportedStatus'] as int
+                      : null,
+                  code:
+                      state['code'] is String ? state['code'] as String : null,
+                  stackTrace: stack,
+                );
               }
               final result = state['result'];
               if (result is String) {
