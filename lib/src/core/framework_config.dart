@@ -24,6 +24,10 @@ class FrameworkConfig {
   /// Optional HTTP client shared across engines and runtime provisioners.
   final http.Client? httpClient;
 
+  /// Optional raw HTTP client for JavaScript fetch requests. It must honor
+  /// manual redirects and leave cookies to the runtime. Caller owns the client.
+  final http.Client? jsHttpClient;
+
   /// Engines to register during framework initialization.
   final List<ExtensionEngine> engines;
 
@@ -67,6 +71,7 @@ class FrameworkConfig {
     this.storageDirectory,
     this.storage,
     this.httpClient,
+    this.jsHttpClient,
     this.engines = const [],
     this.registerDefaultEngines = true,
     this.disabledEngineIds = const {},
@@ -82,4 +87,3 @@ class FrameworkConfig {
     this.jsMaxResponseBytes = 2 * 1024 * 1024,
   });
 }
-
